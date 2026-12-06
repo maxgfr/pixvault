@@ -32,6 +32,7 @@ const noNodeBuiltins: Bun.BunPlugin = {
 
 check(
   await Bun.build({
+      external: ["webslm", "webslm/*"],
     entrypoints: [`${root}index.html`],
     outdir: dist,
     minify: true,
@@ -42,6 +43,7 @@ check(
 );
 check(
   await Bun.build({
+      external: ["webslm", "webslm/*"],
     entrypoints: [`${root}src/worker.ts`],
     outdir: dist,
     minify: true,
@@ -137,6 +139,7 @@ const manifest = { version: hash.digest("hex").slice(0, 16), precache, lazy };
 
 check(
   await Bun.build({
+      external: ["webslm", "webslm/*"],
     entrypoints: [`${root}src/sw.ts`],
     outdir: dist,
     minify: true,
