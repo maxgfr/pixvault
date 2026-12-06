@@ -1,5 +1,5 @@
 // "Describe and tag" with the user's own AI provider, through llm-connect:
-// the key is encrypted at rest under a non-extractable WebCrypto key, the
+// the key is encrypted at rest with PQBox under a device key in IndexedDB, the
 // catalog is the static ./models.json (no live lookup), and nothing is sent
 // anywhere until the user has saved a provider and runs the tool.
 
