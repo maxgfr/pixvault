@@ -96,6 +96,16 @@ test("another page's data under the recipes key does not break the page, nor get
   await w.assertClean();
 });
 
+test("the skip link stays on the page", async ({ page }) => {
+  await page.goto("./#/rotate");
+  await expect(page.getByRole("heading", { level: 1, name: "Rotate" })).toBeVisible();
+  await page.getByRole("link", { name: "Skip to content" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#main")).toBeFocused();
+  await expect(page.getByRole("heading", { level: 1, name: "Rotate" })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/rotate");
+});
+
 test("selecting the duplicates selects them, and only them", async ({ page }) => {
   // Two copies under one name, as two folders give, and another photo between them.
   await add(page, ["plain.jpg", "logo.png", "plain.jpg"]);

@@ -63,7 +63,8 @@ export function App() {
 
   return (
     <>
-      <a className="skip" href="#main">
+      {/* The routes live in the hash: following "#main" would open the home page. */}
+      <a className="skip" href="#main" onClick={(e) => (e.preventDefault(), document.getElementById("main")?.focus())}>
         {t("Skip to content", "Aller au contenu")}
       </a>
       <header className="bar">
