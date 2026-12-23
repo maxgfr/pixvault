@@ -89,7 +89,7 @@ sw.addEventListener("fetch", (event: FetchEvent) => {
       const hit = (await cache.match(key)) ?? (req.mode === "navigate" ? undefined : await ownMatch(key));
       if (hit) return hit;
       const res = await fetch(req);
-      if (res.ok && (lazySet.has(key) || key === abs("./"))) await cache.put(key, res.clone());
+      if (res.ok && (lazySet.has(key) || key === abs("./"))) await cache.put(key, res.clone()).catch(() => {}); // Storage full: the file still goes to the page.
       return res;
     })(),
   );
