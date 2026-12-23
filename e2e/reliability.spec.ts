@@ -93,6 +93,13 @@ test("another page's data under the recipes key does not break the page, nor get
   await page.goto("./#/recipe");
   await expect(page.getByRole("heading", { level: 1, name: "Recipe" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Share safely" })).toBeVisible();
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("pixvault-recipes")!) as unknown[]);
+  expect(await stored()).toEqual([{ name: "Broken" }, 7]);
+  // Saving a recipe adds it beside them.
+  await page.getByLabel("Recipe name").fill("Mine");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(async () => (await stored()).length).toBe(3);
+  expect(await stored()).toEqual([expect.objectContaining({ name: "Mine" }), { name: "Broken" }, 7]);
   await w.assertClean();
 });
 
