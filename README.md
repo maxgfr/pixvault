@@ -123,8 +123,10 @@ bun run catalog        # refresh public/models.json (AI providers with vision mo
 ## Limits
 
 - RAW files are read through the full-size JPEG preview the camera embeds, not by developing the sensor data.
-- Re-encoded photos keep their details in JPEG, PNG and WebP; AVIF and JPEG XL outputs carry none. Colours are converted to sRGB.
-- Images over 160 megapixels are refused: a browser tab does not have the memory.
+- Re-encoded photos keep their details in JPEG, PNG and WebP; AVIF and JPEG XL outputs carry none. Colours are converted to sRGB; where the browser does not do it (HEIC, TIFF, the command line), from the profiles cameras and phones write, not from print profiles made of lookup tables.
+- Removing metadata from a RAW file other than a DNG keeps the camera's name and its maker notes: it could no longer be developed without them.
+- Tools that change pixels read one picture out of an animated GIF, WebP or PNG, and say so. **Compress** keeps an animation as it is.
+- Images over 160 megapixels are refused: a browser tab does not have the memory. On iPhones and devices with 4 GB of memory the limit is 64 megapixels, and 40 with 2 GB.
 - GitHub Pages cannot make the page cross-origin isolated, so codecs and models run single-threaded per worker; several photos are processed in parallel instead. Without WebGPU, upscaling and captions take minutes.
 
 ## Credits
