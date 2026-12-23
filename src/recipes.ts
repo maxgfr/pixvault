@@ -1,5 +1,5 @@
 // Recipes as data: checking what comes from outside (a link, or a storage
-// that every page of maxgfr.github.io shares), and keeping the saved ones.
+// that every page of maxgfr.github.io shared before this site had its domain), and keeping the saved ones.
 
 import { toolById, tools } from "./tools/index.ts";
 import type { Options } from "./tools/types.ts";

@@ -17,6 +17,8 @@ const INBOX = "pixvault-inbox";
 // Downloaded models: pinned files that outlive app updates, deleted only by the user.
 const MODELS = "pixvault-models";
 const SHARE_TARGET = abs("./share-target");
+// A page of its own, not the app: it copies the data of the site's old address.
+const MOVE = abs("./move.html");
 
 sw.addEventListener("install", (event: ExtendableEvent) => {
   event.waitUntil(
@@ -62,7 +64,7 @@ async function receiveShared(req: Request): Promise<Response> {
   return Response.redirect(abs("./#/?shared"), 303);
 }
 
-/** A previous version's copy. Never caches.match(): the origin's Cache Storage is shared by every maxgfr.github.io page. */
+/** A previous version's copy. Never caches.match(), which also looks in the caches of other pages of the origin. */
 async function ownMatch(key: string): Promise<Response | undefined> {
   for (const name of await caches.keys()) {
     if (!name.startsWith("pixvault-")) continue;
@@ -80,6 +82,7 @@ sw.addEventListener("fetch", (event: FetchEvent) => {
     return;
   }
   if (req.method !== "GET" || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
+  if (url.origin + url.pathname === MOVE) return;
   // Navigations always get the app shell: routing lives in the hash.
   const key = req.mode === "navigate" ? abs("./") : url.origin + url.pathname;
   event.respondWith(

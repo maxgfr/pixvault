@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-export const siteURL = process.env.PIXVAULT_URL ?? "http://localhost:4173/pixvault/";
+export const siteURL = process.env.PIXVAULT_URL ?? "http://localhost:4173/";
 const siteOrigin = new URL(siteURL).origin;
 
 export const fixture = (name: string) => new URL(`../fixtures/${name}`, import.meta.url).pathname;

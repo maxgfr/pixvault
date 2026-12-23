@@ -74,7 +74,7 @@ test("a recipe chains steps and writes WebP", async ({ page }) => {
   await w.assertClean();
 });
 
-test("a full storage (every maxgfr.github.io page shares it): recipes still work and say they will not last", async ({ page }) => {
+test("a full storage: recipes still work and say they will not last", async ({ page }) => {
   const w = await watch(page);
   await page.addInitScript(() => {
     Storage.prototype.setItem = () => {

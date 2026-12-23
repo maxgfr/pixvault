@@ -243,10 +243,11 @@ describe("recipes", () => {
     expect(await formatOf(f)).toBe("webp");
     expect((await size(f))[0]).toBe(320);
   });
-  test("a link copied from the web app", async () => {
+  // The second is the site's address before it had its own domain: links copied then still work.
+  test.each(["https://pixvault.maxgfr.fr/", "https://maxgfr.github.io/pixvault/"])("a link copied from the web app at %s", async (site) => {
     const recipe = { name: "t", steps: [{ tool: "resize", options: { by: "long", size: 200 } }], output: { format: "png", metadata: "strip" } };
-    const link = `https://maxgfr.github.io/pixvault/#/recipe?r=${btoa(JSON.stringify(recipe)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
-    const out = join(work, "recipe-link");
+    const link = `${site}#/recipe?r=${btoa(JSON.stringify(recipe)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
+    const out = join(work, `recipe-link-${new URL(site).hostname}`);
     expect((await pv(["recipe", "--recipe", link, `${fixtures}crew.jpg`, "-o", out, "--quiet"])).code).toBe(0);
     expect(await formatOf(join(out, "crew.png"))).toBe("png");
   });

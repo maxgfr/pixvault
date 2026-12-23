@@ -16,7 +16,9 @@ const TRANSFORMERS = /^assets\/w-transformers[\w.-]*\.js$/;
 const ALLOWED_HOSTS: [string, string, RegExp?][] = [
   ["react.dev", "React's minified-error decoder URL inside thrown Error messages"],
   ["www.w3.org", "SVG/XHTML namespace URIs, never dereferenced"],
-  ["maxgfr.github.io", "the site's own canonical address in a <link rel=canonical>"],
+  ["pixvault.maxgfr.fr", "the site's own canonical address in a <link rel=canonical>"],
+  ["pdfvault.maxgfr.fr", "the link to the sibling app in the footer: an anchor the user chooses to follow, not a request"],
+  ["maxgfr.github.io", "the site's old address: move.html opens a window there, on a click, to copy the data kept there", /^move\.html$/],
   ["github.com", "the 'Source' links: anchors the user chooses to follow, not requests"],
   ["ns.adobe.com", "XMP namespace strings, matched in and written to photo metadata, never requested"],
   ["purl.org", "Dublin Core namespace written into XMP descriptions, never requested"],

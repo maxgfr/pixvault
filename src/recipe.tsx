@@ -60,7 +60,7 @@ export function RecipePage() {
     return () => removeEventListener("hashchange", on);
   }, []);
 
-  // One localStorage for every page of maxgfr.github.io: another site can fill it.
+  // The browser can refuse to write: storage full, or site data blocked.
   const [unsaved, setUnsaved] = useState(false);
   const change = (fn: (saved: Recipe[]) => Recipe[]) => {
     const r = changeRecipes(fn);

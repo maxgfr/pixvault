@@ -8,7 +8,7 @@ const handlers: Record<string, (e: unknown) => void> = {};
 let puts = 0;
 
 beforeAll(async () => {
-  set("self", { registration: { scope: "https://site.test/pixvault/" }, addEventListener: (type: string, fn: (e: unknown) => void) => void (handlers[type] = fn) });
+  set("self", { registration: { scope: "https://site.test/" }, addEventListener: (type: string, fn: (e: unknown) => void) => void (handlers[type] = fn) });
   set("caches", {
     keys: async () => [],
     open: async () => ({
@@ -33,7 +33,7 @@ afterAll(() => {
 
 test("a codec the full storage refuses still reaches the page", async () => {
   let answer: Promise<Response> | undefined;
-  handlers.fetch!({ request: new Request("https://site.test/pixvault/codecs/avif.wasm"), respondWith: (r: Promise<Response>) => void (answer = r) });
+  handlers.fetch!({ request: new Request("https://site.test/codecs/avif.wasm"), respondWith: (r: Promise<Response>) => void (answer = r) });
   expect(await (await answer!).text()).toBe("the codec");
   expect(puts).toBe(1);
 });

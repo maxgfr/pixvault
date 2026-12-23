@@ -2,7 +2,7 @@
 
 **Private photo tools that never upload your photos.** Compress, convert HEIC and RAW, resize, crop, retouch, watermark, clean the metadata, combine, and edit with AI models that run on your device. One photo or a few hundred at once.
 
-→ [maxgfr.github.io/pixvault](https://maxgfr.github.io/pixvault/) · works offline · English and French
+→ [pixvault.maxgfr.fr](https://pixvault.maxgfr.fr/) · works offline · English and French
 
 [![CI](https://github.com/maxgfr/pixvault/actions/workflows/ci.yml/badge.svg)](https://github.com/maxgfr/pixvault/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/maxgfr/pixvault)](https://github.com/maxgfr/pixvault/releases)
@@ -109,7 +109,7 @@ The AI tools download their model once, from its pinned revision on Hugging Face
 ```bash
 bun install
 bun run fetch-models   # the self-hosted AI models, pinned by SHA-256, into models/
-bun run dev            # build and serve on http://localhost:4173/pixvault/
+bun run dev            # build and serve on http://localhost:4173/
 bun run typecheck
 bun run lint
 bun run test           # engine unit tests, including the self-hosted models

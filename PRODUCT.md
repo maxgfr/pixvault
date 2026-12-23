@@ -20,7 +20,7 @@ Private and all-in-one. Every operation — including AI background removal, ups
 
 ## Operating Context
 
-Static site on GitHub Pages (maxgfr.github.io/pixvault), installable PWA that works offline, can receive photos shared from a phone's share sheet and files opened from the OS. Files live in memory for the session; nothing is stored unless the user downloads, saves to a folder or shares. Typical inputs: iPhone HEIC, camera JPEG and RAW (embedded preview), screenshots PNG, web formats WebP/AVIF/JPEG XL, GIF, TIFF, SVG.
+Static site on GitHub Pages (pixvault.maxgfr.fr), installable PWA that works offline, can receive photos shared from a phone's share sheet and files opened from the OS. Files live in memory for the session; nothing is stored unless the user downloads, saves to a folder or shares. Typical inputs: iPhone HEIC, camera JPEG and RAW (embedded preview), screenshots PNG, web formats WebP/AVIF/JPEG XL, GIF, TIFF, SVG.
 
 ## Capabilities and Constraints
 

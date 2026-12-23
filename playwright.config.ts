@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 // PIXVAULT_URL runs the suite against a deployed site instead of a local build.
 const remote = process.env.PIXVAULT_URL;
-export const baseURL = remote ?? "http://localhost:4173/pixvault/";
+export const baseURL = remote ?? "http://localhost:4173/";
 
 export default defineConfig({
   testDir: "e2e",
@@ -17,7 +17,7 @@ export default defineConfig({
     ? undefined
     : {
         command: "bun scripts/build.ts --serve",
-        url: "http://localhost:4173/pixvault/",
+        url: "http://localhost:4173/",
         reuseExistingServer: !process.env.CI,
         timeout: 180_000,
       },

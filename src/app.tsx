@@ -123,7 +123,7 @@ export function App() {
             {t("Source code", "Code source")}
           </a>{" "}
           · MIT · {t("Sibling of", "Cousin de")}{" "}
-          <a href="https://maxgfr.github.io/pdfvault/" rel="noopener noreferrer">
+          <a href="https://pdfvault.maxgfr.fr/" rel="noopener noreferrer">
             pdfvault
           </a>
         </p>

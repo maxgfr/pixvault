@@ -8,7 +8,7 @@ const dir = process.argv[2];
 if (!dir) throw new Error("usage: bun scripts/screenshots.ts <folder of photos>");
 const photos = (await readdir(dir)).filter((f) => /\.(jpe?g|png|heic|webp)$/i.test(f)).sort().map((f) => `${dir}/${f}`);
 const out = new URL("../docs/", import.meta.url).pathname;
-const site = "http://localhost:4173/pixvault/";
+const site = "http://localhost:4173/";
 
 const browser = await chromium.launch();
 for (const scheme of ["light", "dark"] as const) {

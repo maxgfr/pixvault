@@ -1,6 +1,6 @@
 // Build the site into dist/: bundle the app, the worker and the service
 // worker, copy the wasm modules, and write the offline manifest.
-// `--serve` then serves dist/ under /pixvault/ like GitHub Pages does.
+// `--serve` then serves dist/ at the root, like GitHub Pages does on the site's own domain.
 import { createHash } from "node:crypto";
 import { cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
@@ -10,7 +10,7 @@ import { WASM } from "../src/engine/wasm.ts";
 const root = new URL("../", import.meta.url).pathname;
 const dist = `${root}dist`;
 const serve = process.argv.includes("--serve");
-const BASE = "/pixvault/";
+const BASE = "/";
 
 await rm(dist, { recursive: true, force: true });
 
@@ -134,7 +134,8 @@ for (const f of files) {
   if ((f.startsWith("wasm/") && !EAGER_WASM.has(f.slice(5, -5))) || f.startsWith("ort/") || (f.startsWith("assets/") && f.endsWith(".js") && (await optional(f)))) lazy.push(f);
 }
 // Models stay out of both lists: only the user's "Download" puts them on the device.
-const precache = ["./", ...files.filter((f) => f !== "index.html" && !f.startsWith("models/") && !lazy.includes(f))];
+// So does move.html, which copies the data of the old address and needs the network anyway.
+const precache = ["./", ...files.filter((f) => f !== "index.html" && f !== "move.html" && !f.startsWith("models/") && !lazy.includes(f))];
 const manifest = { version: hash.digest("hex").slice(0, 16), precache, lazy };
 
 check(

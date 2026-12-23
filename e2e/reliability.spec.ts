@@ -128,6 +128,15 @@ test("another page of the site asks before losing results that were not download
   expect(said).toHaveLength(2);
 });
 
+test("the service worker leaves the move page alone", async ({ page }) => {
+  const w = await watch(page);
+  await page.goto("./");
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 30_000 });
+  await page.goto("./move.html");
+  await expect(page.getByRole("heading", { level: 1, name: "Bring your data here" })).toBeVisible();
+  await w.assertClean();
+});
+
 test("the skip link stays on the page", async ({ page }) => {
   await page.goto("./#/rotate");
   await expect(page.getByRole("heading", { level: 1, name: "Rotate" })).toBeVisible();

@@ -352,7 +352,7 @@ Examples:
   pixvault remove-bg product.jpg
   pixvault inspect --json photo.jpg
 
-The same engine as https://maxgfr.github.io/pixvault/ — nothing is uploaded.`;
+The same engine as https://pixvault.maxgfr.fr/ — nothing is uploaded.`;
 
 /** targetKb → target-kb (either spelling is accepted). */
 const kebab = (s: string) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);

@@ -57,7 +57,7 @@ export async function download(id: ModelId, onProgress: (done: number, total: nu
     try {
       await cache.put(key, new Response(buf, { headers: { "content-type": "application/octet-stream" } }));
     } catch {
-      // Every page of maxgfr.github.io shares this origin's quota.
+      // The models themselves fill this origin's quota.
       throw new DownloadError("this site's storage in your browser is full");
     }
     done += f.bytes;
