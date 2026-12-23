@@ -7,25 +7,13 @@ import { DropMat } from "./home.tsx";
 import { FieldList } from "./fields.tsx";
 import { bytes as fmtBytes, photos as nPhotos, useLang } from "./i18n.ts";
 import { Icon } from "./icons.tsx";
+import { changeRecipes, decodeRecipe, encodeRecipe, type Recipe, savedRecipes, type Step, STEP_TOOLS } from "./recipes.ts";
 import { Results } from "./results.tsx";
 import { useRunner } from "./run.ts";
 import { useSelection } from "./selection.ts";
-import { toolById, tools } from "./tools/index.ts";
-import { OUTPUT_FIELDS, type Options, type ToolDef, withDefaults } from "./tools/types.ts";
+import { toolById } from "./tools/index.ts";
+import { OUTPUT_FIELDS, type ToolDef, withDefaults } from "./tools/types.ts";
 import { usePhotos } from "./workspace.ts";
-
-interface Step {
-  tool: string;
-  options: Options;
-}
-interface Recipe {
-  name: string;
-  steps: Step[];
-  output: Options;
-}
-
-const KEY = "pixvault-recipes";
-const STEP_TOOLS = tools.filter((t) => t.step && !t.model);
 
 const STARTERS: Recipe[] = [
   {
@@ -43,47 +31,49 @@ const STARTERS: Recipe[] = [
   },
 ];
 
-function load(): Recipe[] {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    return Array.isArray(saved) ? (saved as Recipe[]) : [];
-  } catch {
-    return [];
-  }
-}
+/** The recipe being written survives a visit to the photos, like the settings of the other tools. */
+let draft: Recipe | null = null;
 
-const encode = (r: Recipe) => btoa(unescape(encodeURIComponent(JSON.stringify(r)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-function decode(s: string): Recipe | null {
-  try {
-    const r = JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, "+").replace(/_/g, "/"))))) as Recipe;
-    return Array.isArray(r.steps) && r.steps.every((x) => STEP_TOOLS.some((t) => t.id === x.tool)) ? r : null;
-  } catch {
-    return null;
-  }
-}
+const fromLink = () => decodeRecipe(new URLSearchParams(location.hash.split("?")[1] ?? "").get("r") ?? "");
 
 export function RecipePage() {
   const { l, t, lang } = useLang();
   const all = usePhotos();
   const sel = useSelection(all);
   const runner = useRunner();
-  const [saved, setSaved] = useState<Recipe[]>(load);
+  const [saved, setSaved] = useState<Recipe[]>(savedRecipes);
   const [recipe, setRecipe] = useState<Recipe>(() => {
-    const shared = new URLSearchParams(location.hash.split("?")[1] ?? "").get("r");
-    return (shared && decode(shared)) || { name: "", steps: [{ tool: "resize", options: withDefaults(toolById.get("resize")!, {}) }], output: { format: "keep", quality: 85, metadata: "no-gps" } };
+    return fromLink() ?? draft ?? { name: "", steps: [{ tool: "resize", options: withDefaults(toolById.get("resize")!, {}) }], output: { format: "keep", quality: 85, metadata: "no-gps" } };
   });
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+
+  useEffect(() => {
+    draft = recipe;
+  }, [recipe]);
+  // Another recipe link opened while this page is already on screen.
+  useEffect(() => {
+    const on = () => {
+      const shared = fromLink();
+      if (shared) setRecipe(shared);
+    };
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
 
   // One localStorage for every page of maxgfr.github.io: another site can fill it.
   const [unsaved, setUnsaved] = useState(false);
+  const change = (fn: (saved: Recipe[]) => Recipe[]) => {
+    const r = changeRecipes(fn);
+    setSaved(r.recipes);
+    setUnsaved(!r.stored);
+  };
+
+  // Saved or deleted in another tab.
   useEffect(() => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(saved));
-      setUnsaved(false);
-    } catch {
-      setUnsaved(true);
-    }
-  }, [saved]);
+    const on = () => setSaved(savedRecipes());
+    addEventListener("storage", on);
+    return () => removeEventListener("storage", on);
+  }, []);
 
   const setStep = (i: number, s: Step) => setRecipe((r) => ({ ...r, steps: r.steps.map((x, j) => (j === i ? s : x)) }));
   const moveStep = (i: number, by: number) =>
@@ -160,7 +150,12 @@ export function RecipePage() {
             ) : (
               <DropMat compact />
             )}
-            {runner.progress ? <p className="num note">{t(`${runner.progress.done} of ${runner.progress.total} done`, `${runner.progress.done} sur ${runner.progress.total} terminées`)}</p> : null}
+            {runner.running ? (
+              <button type="button" className="secondary" onClick={runner.cancel}>
+                <Icon name="stop" /> {t("Stop", "Arrêter")}
+              </button>
+            ) : null}
+            {runner.progress ? <p className="num note" role="status">{t(`${runner.progress.done} of ${runner.progress.total} done`, `${runner.progress.done} sur ${runner.progress.total} terminées`)}</p> : null}
             {sel.length ? <p className="note num">{fmtBytes(sel.reduce((n, p) => n + p.size, 0), lang)}</p> : null}
           </div>
           <div className="recipe-save">
@@ -169,19 +164,23 @@ export function RecipePage() {
               <input type="text" value={recipe.name} onChange={(e) => setRecipe({ ...recipe, name: e.currentTarget.value })} />
             </label>
             <div className="row">
-              <button type="button" className="secondary small" disabled={!recipe.name.trim()} onClick={() => setSaved((s) => [...s.filter((x) => x.name !== recipe.name), recipe])}>
+              <button type="button" className="secondary small" disabled={!recipe.name.trim()} onClick={() => change((s) => [...s.filter((x) => x.name !== recipe.name), recipe])}>
                 {t("Save", "Enregistrer")}
               </button>
               <button
                 type="button"
                 className="secondary small"
                 onClick={async () => {
-                  await navigator.clipboard?.writeText(`${location.origin}${location.pathname}#/recipe?r=${encode(recipe)}`);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
+                  try {
+                    await navigator.clipboard.writeText(`${location.origin}${location.pathname}#/recipe?r=${encodeRecipe(recipe)}`);
+                    setCopied("yes");
+                  } catch {
+                    setCopied("no");
+                  }
+                  setTimeout(() => setCopied(null), 2500);
                 }}
               >
-                <Icon name="copy" size={16} /> {copied ? t("Link copied", "Lien copié") : t("Copy a link", "Copier un lien")}
+                <Icon name="copy" size={16} /> {copied === "yes" ? t("Link copied", "Lien copié") : copied === "no" ? t("Could not copy", "Copie impossible") : t("Copy a link", "Copier un lien")}
               </button>
             </div>
             {unsaved ? (
@@ -194,13 +193,13 @@ export function RecipePage() {
             ) : null}
             <ul className="saved-recipes">
               {[...STARTERS, ...saved].map((r) => (
-                <li key={r.name}>
+                <li key={`${STARTERS.includes(r) ? "starter" : "saved"}/${r.name}`}>
                   <button type="button" className="link small" onClick={() => setRecipe(r)}>
                     {r.name}
                   </button>
                   <span className="muted small"> {r.steps.map((s) => l(toolById.get(s.tool)?.title ?? { en: s.tool, fr: s.tool })).join(" → ")}</span>
-                  {saved.includes(r) ? (
-                    <button type="button" className="icon-button" onClick={() => setSaved((s) => s.filter((x) => x !== r))} aria-label={t(`Delete ${r.name}`, `Supprimer ${r.name}`)}>
+                  {!STARTERS.includes(r) ? (
+                    <button type="button" className="icon-button" onClick={() => change((s) => s.filter((x) => x.name !== r.name))} aria-label={t(`Delete ${r.name}`, `Supprimer ${r.name}`)}>
                       <Icon name="x" size={15} />
                     </button>
                   ) : null}
