@@ -27,7 +27,10 @@ export function toPixels(w: number, h: number, p: { x: number; y: number; w: num
 
 export type RedactStyle = "pixelate" | "blur" | "fill";
 
-/** Hide one rectangle in place. `strength` 1–100; `mask` optionally limits it to an ellipse. */
+/**
+ * Hide one rectangle in place. `strength` 1–100; `ellipse` limits it to an ellipse. Transparency is
+ * hidden like the colours: on a cut-out or a logo, it alone draws every letter.
+ */
 export function redactRect(r: Raster, rect: Rect, style: RedactStyle, strength: number, color = "#000000", ellipse = false): void {
   const { width: w, data: d } = r;
   const inside = (x: number, y: number) => {
@@ -45,6 +48,7 @@ export function redactRect(r: Raster, rect: Rect, style: RedactStyle, strength: 
         d[i] = cr;
         d[i + 1] = cg;
         d[i + 2] = cb;
+        d[i + 3] = 255;
       }
     }
     return;
@@ -61,13 +65,17 @@ export function redactRect(r: Raster, rect: Rect, style: RedactStyle, strength: 
         let sr = 0;
         let sg = 0;
         let sb = 0;
+        let sa = 0;
         let n = 0;
         for (let y = by; y < ey; y++) {
           for (let x = bx; x < ex; x++) {
             const i = (y * w + x) * 4;
-            sr += d[i]!;
-            sg += d[i + 1]!;
-            sb += d[i + 2]!;
+            // A see-through pixel counts for what shows of it: the colour under it may be a trace of what was erased.
+            const a = d[i + 3]!;
+            sr += d[i]! * a;
+            sg += d[i + 1]! * a;
+            sb += d[i + 2]! * a;
+            sa += a;
             n++;
           }
         }
@@ -75,9 +83,10 @@ export function redactRect(r: Raster, rect: Rect, style: RedactStyle, strength: 
           for (let x = bx; x < ex; x++) {
             if (!inside(x, y)) continue;
             const i = (y * w + x) * 4;
-            d[i] = sr / n;
-            d[i + 1] = sg / n;
-            d[i + 2] = sb / n;
+            d[i] = sa ? sr / sa : 0;
+            d[i + 1] = sa ? sg / sa : 0;
+            d[i + 2] = sa ? sb / sa : 0;
+            d[i + 3] = sa / n;
           }
         }
       }
@@ -100,6 +109,7 @@ export function redactRect(r: Raster, rect: Rect, style: RedactStyle, strength: 
       d[i] = blurred.data[j]!;
       d[i + 1] = blurred.data[j + 1]!;
       d[i + 2] = blurred.data[j + 2]!;
+      d[i + 3] = blurred.data[j + 3]!;
     }
   }
 }
