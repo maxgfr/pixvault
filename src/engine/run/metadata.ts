@@ -36,6 +36,9 @@ export interface EditReport {
 export function parseDate(s: string): string | undefined {
   const m = /^\s*(\d{4})[-:/](\d{1,2})[-:/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?\s*$/.exec(s);
   if (!m) return undefined;
+  const [y, mo, d, h, mi, sec] = m.slice(1).map((v) => Number(v ?? 0)) as [number, number, number, number, number, number];
+  // February 30th, or 25 o'clock: a date no calendar has would be written in the file as it is.
+  if (mo < 1 || mo > 12 || d < 1 || d > new Date(Date.UTC(y, mo, 0)).getUTCDate() || h > 23 || mi > 59 || sec > 59) return undefined;
   const p = (v: string | undefined, d = "00") => (v ?? d).padStart(2, "0");
   return `${m[1]}-${p(m[2])}-${p(m[3])}T${p(m[4])}:${p(m[5])}:${p(m[6])}`;
 }

@@ -88,6 +88,8 @@ test("date helpers", () => {
   expect(parseDate("2024:07:14 18:30:05")).toBe("2024-07-14T18:30:05");
   expect(parseDate("2024-7-4")).toBe("2024-07-04T00:00:00");
   expect(parseDate("tomorrow")).toBeUndefined();
+  for (const never of ["2026-02-30 25:61", "2026-02-30", "2025-02-29", "2024-13-01", "2024-00-10", "2024-04-31", "2024-07-14 24:00", "2024-07-14 18:60", "2024-07-14 18:30:60"]) expect(parseDate(never), never).toBeUndefined();
+  expect(parseDate("2024-02-29 23:59:59")).toBe("2024-02-29T23:59:59");
   expect(shiftDate("2024-12-31T23:30:00", 1)).toBe("2025-01-01T00:30:00");
   expect(fillPattern("{n}-{x}", { n: "1", name: "", date: "", time: "", camera: "", w: "", h: "", ext: "" })).toBe("1-{x}");
 });
