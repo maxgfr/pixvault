@@ -96,6 +96,17 @@ test("another page's data under the recipes key does not break the page, nor get
   await w.assertClean();
 });
 
+test("selecting the duplicates selects them, and only them", async ({ page }) => {
+  // Two copies under one name, as two folders give, and another photo between them.
+  await add(page, ["plain.jpg", "logo.png", "plain.jpg"]);
+  await page.goto("./#/duplicates");
+  await page.locator(".run-button").click();
+  await page.getByRole("button", { name: "Select all but the first" }).click();
+  await page.goto("./#/");
+  const ticked = await page.locator('.mat input[type="checkbox"]').evaluateAll((boxes) => boxes.map((b) => (b as HTMLInputElement).checked));
+  expect(ticked).toEqual([false, false, true]);
+});
+
 test("a recipe being written survives a look at the photos", async ({ page }) => {
   await page.goto("./#/recipe");
   await page.getByLabel("Recipe name").fill("Holiday");

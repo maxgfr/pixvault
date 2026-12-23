@@ -194,7 +194,7 @@ function Histogram({ r }: { r: HistogramReport & { name: string } }) {
   );
 }
 
-function Duplicates({ r, onSelect }: { r: DuplicatesReport; onSelect?: (names: string[]) => void }) {
+function Duplicates({ r, keys, onSelect }: { r: DuplicatesReport; keys: string[]; onSelect?: (keys: string[]) => void }) {
   const { t } = useLang();
   if (!r.groups.length) return <p className="ok-line">{t("No duplicates among these photos.", "Aucun doublon parmi ces photos.")}</p>;
   return (
@@ -206,7 +206,7 @@ function Duplicates({ r, onSelect }: { r: DuplicatesReport; onSelect?: (names: s
             <span className="num">{Math.round(g.similarity * 100)} %</span>{" "}
             {g.indices.map((k) => r.photos[k]?.name).join(" · ")}
             {onSelect ? (
-              <button type="button" className="link small" onClick={() => onSelect(g.indices.slice(1).map((k) => r.photos[k]!.name))}>
+              <button type="button" className="link small" onClick={() => onSelect(g.indices.slice(1).map((k) => keys[k]!))}>
                 {t("Select all but the first", "Sélectionner tout sauf la première")}
               </button>
             ) : null}
@@ -264,7 +264,7 @@ function Describe({ r }: { r: DescribeReport }) {
 }
 
 /** The report section for a finished run, when the tool has one worth showing. */
-export function Reports({ tool, outcomes, onSelectNames }: { tool: string; outcomes: Outcome[]; onSelectNames?: (names: string[]) => void }) {
+export function Reports({ tool, outcomes, onSelect }: { tool: string; outcomes: Outcome[]; onSelect?: (keys: string[]) => void }) {
   const { t } = useLang();
   switch (tool) {
     case "inspect":
@@ -278,7 +278,7 @@ export function Reports({ tool, outcomes, onSelectNames }: { tool: string; outco
     case "histogram":
       return <div className="reports">{reportsOf<HistogramReport & { name: string }>(outcomes).map((r, i) => <Histogram key={i} r={r} />)}</div>;
     case "duplicates":
-      return <div className="reports">{reportsOf<DuplicatesReport>(outcomes).map((r, i) => <Duplicates key={i} r={r} onSelect={onSelectNames} />)}</div>;
+      return <div className="reports">{outcomes.flatMap((o, i) => reportsOf<DuplicatesReport>([o]).map((r) => <Duplicates key={i} r={r} keys={o.inputs.map((p) => p.key)} onSelect={onSelect} />))}</div>;
     case "describe":
       return <div className="reports">{reportsOf<DescribeReport>(outcomes).map((r, i) => <Describe key={i} r={r} />)}</div>;
     case "base64":

@@ -196,11 +196,7 @@ export function ToolView({ tool }: { tool: ToolDef }) {
         <div className="stage" aria-live="polite">
           {runner.outcomes ? (
             <>
-              <Reports
-                tool={tool.id}
-                outcomes={runner.outcomes}
-                onSelectNames={(names) => selection.only(all.filter((p) => !names.includes(p.name)).map((p) => p.key))}
-              />
+              <Reports tool={tool.id} outcomes={runner.outcomes} onSelect={selection.only} />
               <Results tool={tool} outcomes={runner.outcomes} onBack={runner.reset} />
               {tool.report && !runner.outcomes.some((o) => o.files.length) ? (
                 <button type="button" className="link" onClick={runner.reset}>
