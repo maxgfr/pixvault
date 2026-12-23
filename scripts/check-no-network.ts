@@ -11,6 +11,10 @@ const dist = process.argv[2] ?? "dist";
 // The lazy Transformers.js chunk (Florence-2 captions), and the CSP meta tag.
 const TRANSFORMERS = /^assets\/w-transformers[\w.-]*\.js$/;
 
+const ABOUT = /^about\/(?:fr\/)?index\.html$/;
+// The pages that carry a description for search engines.
+const DESCRIBED = /^(?:about\/(?:fr\/)?)?index\.html$/;
+
 // Hosts that may appear as inert strings, each with the reason it is safe,
 // and the files they may appear in when that is narrower than every file.
 const ALLOWED_HOSTS: [string, string, RegExp?][] = [
@@ -20,6 +24,9 @@ const ALLOWED_HOSTS: [string, string, RegExp?][] = [
   ["pdfvault.maxgfr.fr", "the link to the sibling app in the footer: an anchor the user chooses to follow, not a request"],
   ["maxgfr.github.io", "the site's old address: move.html opens a window there, on a click, to copy the data kept there", /^move\.html$/],
   ["github.com", "the 'Source' links: anchors the user chooses to follow, not requests"],
+  ["schema.org", "the vocabulary named by the JSON-LD that describes the site to search engines: data, never requested", DESCRIBED],
+  ["maxgfr.fr", "the author's site: named in the same JSON-LD, linked from the about pages", DESCRIBED],
+  ...["veil", "siphon"].map((app): [string, string, RegExp] => [`${app}.maxgfr.fr`, "a link to another app of the author, at the foot of the about pages", ABOUT]),
   ["ns.adobe.com", "XMP namespace strings, matched in and written to photo metadata, never requested"],
   ["purl.org", "Dublin Core namespace written into XMP descriptions, never requested"],
   ["json-schema.org", "JSON Schema identifiers inside the AI SDK, never requested"],

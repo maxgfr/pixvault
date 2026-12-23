@@ -62,7 +62,7 @@ export function App() {
 
   useEffect(() => {
     const name = tool ? l(tool.title) : route === "privacy" ? t("Privacy", "Confidentialité") : route === "recipe" ? t("Recipe", "Recette") : route === "ai" ? t("AI", "IA") : "";
-    document.title = name ? `${name} · pixvault` : t("pixvault: private photo tools", "pixvault : outils photo privés");
+    document.title = name ? `${name} · pixvault` : t("pixvault: compress, convert and resize photos in your browser", "pixvault : compresser, convertir et redimensionner vos photos");
   }, [tool, route, lang]);
 
   return (
@@ -122,7 +122,7 @@ export function App() {
           <a href="https://github.com/maxgfr/pixvault" rel="noopener noreferrer">
             {t("Source code", "Code source")}
           </a>{" "}
-          · MIT · {t("Sibling of", "Cousin de")}{" "}
+          · <a href={lang === "fr" ? "./about/fr/" : "./about/"}>{t("About pixvault", "À propos de pixvault")}</a> · MIT · {t("Sibling of", "Cousin de")}{" "}
           <a href="https://pdfvault.maxgfr.fr/" rel="noopener noreferrer">
             pdfvault
           </a>

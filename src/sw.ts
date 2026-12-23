@@ -17,8 +17,9 @@ const INBOX = "pixvault-inbox";
 // Downloaded models: pinned files that outlive app updates, deleted only by the user.
 const MODELS = "pixvault-models";
 const SHARE_TARGET = abs("./share-target");
-// A page of its own, not the app: it copies the data of the site's old address.
-const MOVE = abs("./move.html");
+// Pages of their own, not the app: move.html copies the data of the site's old address, the about pages
+// describe the site. With what search engines and link previews read, they are the network's.
+const NETWORK = /^(?:about(?:\/.*)?|move\.html|robots\.txt|sitemap\.xml|og\.png)$/;
 
 sw.addEventListener("install", (event: ExtendableEvent) => {
   event.waitUntil(
@@ -82,7 +83,7 @@ sw.addEventListener("fetch", (event: FetchEvent) => {
     return;
   }
   if (req.method !== "GET" || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
-  if (url.origin + url.pathname === MOVE) return;
+  if (NETWORK.test(url.pathname.slice(scope.pathname.length))) return;
   // Navigations always get the app shell: routing lives in the hash.
   const key = req.mode === "navigate" ? abs("./") : url.origin + url.pathname;
   event.respondWith(

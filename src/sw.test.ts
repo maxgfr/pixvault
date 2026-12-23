@@ -31,6 +31,14 @@ afterAll(() => {
   }
 });
 
+test("the about pages and what search engines read are left to the network", () => {
+  for (const path of ["about/", "about/fr/", "robots.txt", "sitemap.xml", "og.png", "move.html"]) {
+    let answered = false;
+    handlers.fetch!({ request: new Request(`https://site.test/${path}`), respondWith: () => void (answered = true) });
+    expect([path, answered]).toEqual([path, false]);
+  }
+});
+
 test("a codec the full storage refuses still reaches the page", async () => {
   let answer: Promise<Response> | undefined;
   handlers.fetch!({ request: new Request("https://site.test/codecs/avif.wasm"), respondWith: (r: Promise<Response>) => void (answer = r) });
