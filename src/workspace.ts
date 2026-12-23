@@ -130,12 +130,12 @@ class Workspace {
   }
 
   /** Put a result in place of `key`, keeping the old photo one step back. */
-  async replace(key: string, name: string, file: Blob) {
+  async replace(key: string, name: string, file: Blob, unsaved = true) {
     const old = this.get(key);
     if (!old) return;
     if (old.previous) release(old.previous);
     const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
-    const next: Photo = { ...this.#make(name, file, head, true, old.no), key: old.key, previous: { ...old, previous: undefined } };
+    const next: Photo = { ...this.#make(name, file, head, unsaved, old.no), key: old.key, previous: { ...old, previous: undefined } };
     this.#set(this.#photos.map((p) => (p.key === key ? next : p)));
     void this.#inspect([next]);
   }

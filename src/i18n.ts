@@ -86,6 +86,7 @@ export function errorText(code: string, message: string): string {
     damaged: ["this file looks damaged", "ce fichier semble endommagé"],
     "too-large": ["this image is too large to process in a browser tab", "cette image est trop grande pour un onglet de navigateur"],
     "no-preview": ["this RAW file has no full-size preview inside", "ce fichier RAW ne contient pas d'aperçu pleine taille"],
+    "still-located": ["the location could not be removed from this file: convert it to JPEG instead", "la position n'a pas pu être retirée de ce fichier : convertissez-le plutôt en JPEG"],
     "encode-failed": ["the encoder failed on this image", "l'encodeur a échoué sur cette image"],
     "bad-options": ["these settings cannot be applied", "ces réglages ne peuvent pas s'appliquer"],
     timeout: ["this took too long and was stopped", "c'était trop long, le traitement a été arrêté"],

@@ -29,8 +29,8 @@ export interface Description {
 
 const LANG: Record<string, string> = { en: "English", fr: "French" };
 
-/** Ask the saved model to describe one photo (a JPEG, already reduced by the page). */
-export async function describeWithApi(jpeg: Uint8Array, detail: "short" | "long", language: string, signal?: AbortSignal): Promise<Description> {
+/** Ask the saved model to describe one photo (already reduced by the page: a JPEG, or a WebP when it has transparency). */
+export async function describeWithApi(photo: { bytes: Uint8Array; mime: string }, detail: "short" | "long", language: string, signal?: AbortSignal): Promise<Description> {
   const settings = savedSettings();
   if (!settings) throw new Error("no AI provider is set up");
   const lang = LANG[language === "auto" ? currentLang() : language] ?? "English";
@@ -42,7 +42,7 @@ export async function describeWithApi(jpeg: Uint8Array, detail: "short" | "long"
           type: "text" as const,
           text: `Describe this photo for its alt text${detail === "long" ? " in a detailed paragraph" : " in one sentence"}, then give up to 10 keywords. Write in ${lang}. Answer with JSON only: {"caption": "...", "keywords": ["..."]}`,
         },
-        { type: "image" as const, image: jpeg, mediaType: "image/jpeg" },
+        { type: "image" as const, image: photo.bytes, mediaType: photo.mime },
       ],
     },
   ];

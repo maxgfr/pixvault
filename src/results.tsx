@@ -2,8 +2,8 @@
 // files away (one by one, ZIP, a folder, the share sheet) or keep working
 // on them here.
 
-import { useEffect, useMemo, useState } from "react";
-import type { CompressNote, CompressReport } from "./engine/run/optimize.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { CompressNote, CompressReport, ConvertReport } from "./engine/run/optimize.ts";
 import type { Output } from "./engine/run/types.ts";
 import { canSaveToFolder, canShare, download, downloadZip, saveToFolder, share } from "./files.ts";
 import { bytes, delta, errorText, photos as nPhotos, useLang } from "./i18n.ts";
@@ -21,6 +21,8 @@ const NOTES: Record<CompressNote, [string, string]> = {
   downscaled: ["Shrunk to reach the target size", "Réduite pour atteindre le poids visé"],
   "target-missed": ["Could not reach the target size", "Impossible d'atteindre le poids visé"],
   "lossless-jpeg": ["JPEG cannot be recompressed losslessly: original kept", "Un JPEG ne se recompresse pas sans perte : original conservé"],
+  animated: ["Animated: kept as it is, a still image would lose the movement", "Animée : gardée telle quelle, une image fixe perdrait le mouvement"],
+  "first-frame": ["Animated: only its first frame was saved", "Animée : seule sa première image a été enregistrée"],
   "source-unwritable": ["This format cannot be written in a browser: saved in the most compact one that can", "Ce format ne s'écrit pas dans un navigateur : enregistré dans le plus compact possible"],
 };
 
@@ -34,7 +36,9 @@ interface Row {
 export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: Outcome[]; onBack: () => void }) {
   const { t, lang } = useLang();
   const [kept, setKept] = useState<Set<string>>(new Set());
-  const [saved, setSaved] = useState(false);
+  const [taken, setTaken] = useState<Set<string>>(new Set());
+  /** Where each result went among the photos, to say there too that it is safe. */
+  const placed = useRef(new Map<string, string>());
   const [message, setMessage] = useState("");
 
   const rows: Row[] = useMemo(
@@ -53,7 +57,18 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
   const perPhoto = tool.input === "image" && outcomes.every((o) => o.files.length <= 1);
   const before = outcomes.reduce((n, o) => n + (o.files.length ? o.inputs.reduce((m, p) => m + p.size, 0) : 0), 0);
   const after = files.reduce((n, f) => n + f.bytes.length, 0);
-  const notes = new Map(reportsOf<CompressReport>(outcomes).filter((r) => r && "note" in r).map((r) => [r.name, r.note]));
+  // By place, not by name: photos from two folders often share theirs.
+  const noteOf = (o: Outcome): CompressNote | undefined => {
+    const [r] = reportsOf<CompressReport & ConvertReport>([o]);
+    return r?.note ?? (r?.firstFrame ? "first-frame" : undefined);
+  };
+
+  const saved = files.length > 0 && rows.every((r) => !r.file || taken.has(r.key));
+  /** These results are on the device now. */
+  const take = (list: Row[]) => {
+    setTaken((s) => new Set([...s, ...list.map((r) => r.key)]));
+    workspace.saved(list.flatMap((r) => placed.current.get(r.key) ?? []));
+  };
 
   // Leaving the page would lose results that were never taken away.
   useEffect(() => {
@@ -67,8 +82,11 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
     if (!r.file) return;
     const src = r.outcome.inputs[0];
     const file = new Blob([r.file.bytes as BlobPart], { type: r.file.mime });
-    if (perPhoto && src && workspace.get(src.key)) void workspace.replace(src.key, r.file.name, file);
-    else void workspace.add([{ name: r.file.name, file, unsaved: true }]);
+    const unsaved = !taken.has(r.key);
+    if (perPhoto && src && workspace.get(src.key)) {
+      placed.current.set(r.key, src.key);
+      void workspace.replace(src.key, r.file.name, file, unsaved);
+    } else void workspace.add([{ name: r.file.name, file, unsaved }]).then(([p]) => p && placed.current.set(r.key, p.key));
     setKept((s) => new Set(s).add(r.key));
   };
 
@@ -95,11 +113,11 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
       {files.length ? (
         <div className="results-actions">
           {files.length > 1 ? (
-            <button type="button" className="primary" onClick={() => (downloadZip(files, `pixvault-${tool.id}.zip`), setSaved(true))}>
+            <button type="button" className="primary" onClick={() => (downloadZip(files, `pixvault-${tool.id}.zip`), take(rows))}>
               <Icon name="zip" /> {t("Download all (ZIP)", "Tout télécharger (ZIP)")}
             </button>
           ) : (
-            <button type="button" className="primary" onClick={() => (download(files[0]!), setSaved(true))}>
+            <button type="button" className="primary" onClick={() => (download(files[0]!), take(rows))}>
               <Icon name="download" /> {t("Download", "Télécharger")}
             </button>
           )}
@@ -110,7 +128,7 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
               onClick={async () => {
                 try {
                   const n = await saveToFolder(files);
-                  setSaved(true);
+                  take(rows);
                   setMessage(t(`${n} file(s) saved in the folder.`, `${n} fichier(s) enregistré(s) dans le dossier.`));
                 } catch (e) {
                   if ((e as Error).name !== "AbortError") setMessage(t("Could not write to that folder.", "Impossible d'écrire dans ce dossier."));
@@ -121,7 +139,7 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
             </button>
           ) : null}
           {canShare(files) ? (
-            <button type="button" className="secondary" onClick={() => share(files).then(() => setSaved(true), () => {})}>
+            <button type="button" className="secondary" onClick={() => share(files).then(() => take(rows), () => {})}>
               <Icon name="share" /> {t("Share", "Partager")}
             </button>
           ) : null}
@@ -147,7 +165,7 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
         {rows.map((r) => {
           const src = r.outcome.inputs[0];
           const inSize = perPhoto ? (src?.size ?? 0) : 0;
-          const note = r.file ? notes.get(src?.name ?? "") : undefined;
+          const note = r.file ? noteOf(r.outcome) : undefined;
           return (
             <li key={r.key} className="result-row" data-error={r.outcome.error ? "" : undefined}>
               <div className="window window-sm">{r.url ? <img src={r.url} alt="" loading="lazy" /> : src?.thumb ? <img src={src.thumb} alt="" loading="lazy" /> : <Icon name="image" />}</div>
@@ -173,7 +191,7 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
               </div>
               {r.file ? (
                 <div className="result-buttons">
-                  <button type="button" className="secondary small" onClick={() => (download(r.file!), files.length === 1 && setSaved(true))}>
+                  <button type="button" className="secondary small" onClick={() => (download(r.file!), take([r]))}>
                     <Icon name="download" size={16} /> <span className="sr-only-narrow">{t("Download", "Télécharger")}</span>
                   </button>
                   <button type="button" className="link small" disabled={kept.has(r.key)} onClick={() => keep(r)}>

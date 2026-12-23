@@ -113,6 +113,7 @@ export function ToolView({ tool }: { tool: ToolDef }) {
   const modelReady = !needsModel || (modelId !== null && haveModel === true);
   const preview = usePreview(tool, runner.outcomes ? undefined : photo, options, modelReady);
   const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState("");
   const viaApi = tool.id === "describe" && options.engine === "api";
   // The provider code (AI SDK, llm-connect) loads only when someone picks it.
   const [providerReady, setProviderReady] = useState(false);
@@ -129,6 +130,7 @@ export function ToolView({ tool }: { tool: ToolDef }) {
   async function run() {
     if (!viaApi) return runner.run({ tool, options }, sel);
     setAsking(true);
+    setAskError("");
     try {
       const { describeWithApi } = await import("./ai/byok.ts");
       const small = await runBatch(
@@ -139,10 +141,12 @@ export function ToolView({ tool }: { tool: ToolDef }) {
       for (const [i, p] of sel.entries()) {
         const r = small[i];
         if (!r || r instanceof JobError || !r.before) continue;
-        const d = await describeWithApi(r.before.bytes, options.detail === "long" ? "long" : "short", String(options.language ?? "auto"));
+        const d = await describeWithApi(r.before, options.detail === "long" ? "long" : "short", String(options.language ?? "auto"));
         captions.set(p.key, JSON.stringify([d]));
       }
       await runner.run({ tool, options, perPhoto: (p) => ({ captions: captions.get(p.key) }) }, sel);
+    } catch (e) {
+      setAskError(e instanceof Error ? e.message : String(e));
     } finally {
       setAsking(false);
     }
@@ -267,6 +271,12 @@ export function ToolView({ tool }: { tool: ToolDef }) {
                 {asking ? t("Asking your AI provider…", "Interrogation de votre fournisseur d'IA…") : label}
               </button>
             )}
+            {askError ? (
+              <p className="error-text" role="alert">
+                {askError}
+              </p>
+            ) : null}
+            {tool.output || tool.id === "compress" || tool.id === "convert" ? <StillOnly photos={sel} kept={tool.id === "compress"} /> : null}
             <p className="note">
               {viaApi && !providerReady ? (
                 <a href="#/ai">{t("Set up your AI provider first", "Configurez d'abord votre fournisseur d'IA")}</a>
@@ -312,6 +322,21 @@ function Progress({ p }: { p: { done: number; total: number; label?: string } })
         <span className="sr-only">{lang === "fr" ? "Traitement en cours" : "Processing"}</span>
       </p>
     </div>
+  );
+}
+
+/** Said before the run, not after: these tools read one picture out of an animation. */
+function StillOnly({ photos, kept }: { photos: Photo[]; kept: boolean }) {
+  const { t } = useLang();
+  const names = photos.filter((p) => p.info?.animated).map((p) => p.name);
+  if (!names.length) return null;
+  const list = names.slice(0, 3).join(", ") + (names.length > 3 ? "…" : "");
+  return (
+    <p className="note" role="note">
+      {kept
+        ? t(`Animated, kept as it is unless you pick another format: ${list}.`, `Animée, gardée telle quelle sauf si vous choisissez un autre format : ${list}.`)
+        : t(`Animated: only the first frame will be used: ${list}.`, `Animée : seule la première image sera utilisée : ${list}.`)}
+    </p>
   );
 }
 

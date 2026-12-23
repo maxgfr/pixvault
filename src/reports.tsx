@@ -1,6 +1,6 @@
 // What report tools found, drawn from the data the engine returns.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { DescribeReport } from "./engine/run/ai.ts";
 import type { InspectReport, RiskCode } from "./engine/meta/read.ts";
 import type { Base64Report, DuplicatesReport, HistogramReport, PaletteReport } from "./engine/run/analyze.ts";
@@ -36,6 +36,7 @@ const REMOVED: Record<string, [string, string]> = {
   app: ["app data", "données d'application"],
   text: ["text chunks", "blocs de texte"],
   time: ["timestamp", "horodatage"],
+  trailer: ["the video or second picture joined to it", "la vidéo ou la seconde image jointe"],
 };
 
 const GROUPS: Record<string, [string, string]> = {
@@ -109,14 +110,25 @@ function Inspect({ r, no }: { r: InspectReport; no?: number }) {
   );
 }
 
+/** Copies text and says so for a moment, once the clipboard took it. */
+function useCopy() {
+  const [copied, setCopied] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const copy = async (text: string, what = "text") => {
+    clearTimeout(timer.current);
+    const done = await navigator.clipboard.writeText(text).then(
+      () => true,
+      () => false,
+    );
+    setCopied(done ? what : "");
+    if (done) timer.current = setTimeout(() => setCopied(""), 1500);
+  };
+  return { copied, copy };
+}
+
 function Palette({ r }: { r: PaletteReport }) {
   const { t } = useLang();
-  const [copied, setCopied] = useState("");
-  const copy = async (text: string, what: string) => {
-    await navigator.clipboard?.writeText(text);
-    setCopied(what);
-    setTimeout(() => setCopied(""), 1500);
-  };
+  const { copied, copy } = useCopy();
   const css = r.colors.map((c, i) => `  --color-${i + 1}: ${c.hex};`).join("\n");
   return (
     <article className="report-palette">
@@ -207,7 +219,7 @@ function Duplicates({ r, onSelect }: { r: DuplicatesReport; onSelect?: (names: s
 
 function Base64({ r }: { r: Base64Report }) {
   const { t } = useLang();
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopy();
   return (
     <article className="report-base64">
       <h3>{r.name}</h3>
@@ -216,11 +228,7 @@ function Base64({ r }: { r: Base64Report }) {
       <button
         type="button"
         className="secondary small"
-        onClick={async () => {
-          await navigator.clipboard?.writeText(r.dataUri);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }}
+        onClick={() => void copy(r.dataUri)}
       >
         <Icon name="copy" size={16} /> {copied ? t("Copied", "Copié") : t("Copy", "Copier")} <span className="num muted">{bytes(r.base64Length)}</span>
       </button>
@@ -230,7 +238,7 @@ function Base64({ r }: { r: Base64Report }) {
 
 function Describe({ r }: { r: DescribeReport }) {
   const { t } = useLang();
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopy();
   return (
     <article className="report-describe">
       <h3>{r.name}</h3>
@@ -247,11 +255,7 @@ function Describe({ r }: { r: DescribeReport }) {
       <button
         type="button"
         className="secondary small"
-        onClick={async () => {
-          await navigator.clipboard?.writeText(r.caption);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }}
+        onClick={() => void copy(r.caption)}
       >
         <Icon name="copy" size={16} /> {copied ? t("Copied", "Copié") : t("Copy the text", "Copier le texte")}
       </button>
@@ -281,14 +285,27 @@ export function Reports({ tool, outcomes, onSelectNames }: { tool: string; outco
       return <div className="reports">{reportsOf<Base64Report>(outcomes).map((r, i) => <Base64 key={i} r={r} />)}</div>;
     case "strip": {
       const all = reportsOf<StripReport>(outcomes);
+      // Every file failed: their rows say why, and nothing here was clean.
+      if (!all.length) return null;
       const removed = [...new Set(all.flatMap((r) => r.removed))];
+      const kept = all.some((r) => r.kept.length);
       return (
-        <p className="ok-line">
-          <Icon name="check" size={16} />{" "}
-          {removed.length
-            ? t(`Removed: ${removed.map((k) => REMOVED[k]?.[0] ?? k).join(", ")}. Pixels unchanged.`, `Retiré : ${removed.map((k) => REMOVED[k]?.[1] ?? k).join(", ")}. Pixels inchangés.`)
-            : t("Nothing to remove: these files were already clean.", "Rien à retirer : ces fichiers étaient déjà propres.")}
-        </p>
+        <>
+          <p className="ok-line">
+            <Icon name="check" size={16} />{" "}
+            {removed.length
+              ? t(`Removed: ${removed.map((k) => REMOVED[k]?.[0] ?? k).join(", ")}. Pixels unchanged.`, `Retiré : ${removed.map((k) => REMOVED[k]?.[1] ?? k).join(", ")}. Pixels inchangés.`)
+              : t("Nothing to remove: these files were already clean.", "Rien à retirer : ces fichiers étaient déjà propres.")}
+          </p>
+          {kept ? (
+            <p className="note">
+              {t(
+                "RAW files keep the camera's name and its maker notes, which can hold a serial number: without them they could no longer be developed. Convert to JPEG to share a photo without them.",
+                "Les fichiers RAW gardent le nom de l'appareil et les notes du fabricant, qui peuvent contenir un numéro de série : sans eux, ils ne pourraient plus être développés. Convertissez en JPEG pour partager une photo sans ces infos.",
+              )}
+            </p>
+          ) : null}
+        </>
       );
     }
     case "edit-meta": {

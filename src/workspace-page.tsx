@@ -31,7 +31,7 @@ function Mat({ p, selected, index, count }: { p: Photo; selected: boolean; index
               <Icon name="pin" size={13} /> GPS
             </span>
           ) : null}
-          {p.unsaved ? <span className="badge">{t("Changed", "Modifiée")}</span> : null}
+          {p.unsaved || p.previous ? <span className="badge">{t("Changed", "Modifiée")}</span> : null}
         </p>
         <p className="label-name" title={p.name}>
           {p.name}
@@ -66,7 +66,7 @@ function Mat({ p, selected, index, count }: { p: Photo; selected: boolean; index
         <button type="button" className="icon-button" disabled={index === count - 1} onClick={() => workspace.move(p.key, 1)} aria-label={t("Move later", "Reculer")} title={t("Move later", "Reculer")}>
           <Icon name="next" size={17} />
         </button>
-        <button type="button" className="icon-button" onClick={() => workspace.remove(p.key)} aria-label={t(`Remove ${p.name}`, `Retirer ${p.name}`)} title={t("Remove", "Retirer")}>
+        <button type="button" className="icon-button" onClick={() => (!p.unsaved || confirm(t(`${p.name} was changed here and is not downloaded yet. Remove it anyway?`, `${p.name} a été modifiée ici et n'est pas encore téléchargée. La retirer quand même ?`))) && workspace.remove(p.key)} aria-label={t(`Remove ${p.name}`, `Retirer ${p.name}`)} title={t("Remove", "Retirer")}>
           <Icon name="trash" size={17} />
         </button>
       </div>
@@ -124,7 +124,7 @@ export function WorkspacePage() {
                 void addFiles(list);
               }} />
             </label>
-            <button type="button" className="link small" onClick={() => workspace.clear()}>
+            <button type="button" className="link small" onClick={() => (!photos.some((p) => p.unsaved) || confirm(t("Some of these photos were changed here and are not downloaded yet. Remove them all anyway?", "Certaines de ces photos ont été modifiées ici et ne sont pas encore téléchargées. Tout retirer quand même ?"))) && workspace.clear()}>
               {t("Clear all", "Tout retirer")}
             </button>
           </div>

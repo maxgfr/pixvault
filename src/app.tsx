@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { takeShared } from "./files.ts";
-import { Home, usePaste } from "./home.tsx";
+import { Home, useIncoming } from "./home.tsx";
 import { setLang, useLang } from "./i18n.ts";
 import { Icon } from "./icons.tsx";
 import { Privacy } from "./privacy.tsx";
@@ -41,11 +41,20 @@ export function App() {
   const photos = usePhotos();
   const offline = useOffline();
   const tool = toolById.get(route);
-  usePaste();
+  useIncoming();
 
   useEffect(() => {
-    if (location.hash.includes("shared")) void takeShared().then((files) => (files.length ? workspace.add(files) : undefined));
+    if (location.hash.includes("shared")) void takeShared().then((files) => (files.length ? workspace.add(files) : undefined)).catch(() => {});
   }, []);
+
+  // A result put back among the photos exists nowhere else until it is downloaded.
+  const unsaved = photos.some((p) => p.unsaved);
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [unsaved]);
 
   useEffect(() => {
     const name = tool ? l(tool.title) : route === "privacy" ? t("Privacy", "Confidentialité") : route === "recipe" ? t("Recipe", "Recette") : route === "ai" ? t("AI", "IA") : "";

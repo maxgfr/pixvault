@@ -133,7 +133,8 @@ export async function takeShared(): Promise<InFile[]> {
     const res = await inbox.match(req);
     if (!res) continue;
     out.push({ name: decodeURIComponent(res.headers.get("x-name") ?? "shared.jpg"), file: await res.blob() });
+    // Only what was read: another share may be arriving.
+    await inbox.delete(req);
   }
-  await caches.delete("pixvault-inbox");
   return out;
 }

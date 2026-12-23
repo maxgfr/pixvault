@@ -148,8 +148,16 @@ export function Home() {
   );
 }
 
-/** Pasting files or a screenshot anywhere outside a text field adds them. */
-export function usePaste() {
+interface LaunchQueue {
+  setConsumer(fn: (p: { files?: FileSystemFileHandle[] }) => void): void;
+}
+
+/**
+ * Photos that arrive from outside any drop zone: pasted, dropped beside one
+ * (the browser would leave the page to show the file, and the photos being
+ * worked on would be gone), or opened with the installed app.
+ */
+export function useIncoming() {
   useEffect(() => {
     const paste = (e: ClipboardEvent) => {
       if ((e.target as HTMLElement | null)?.closest("input, textarea, [contenteditable]")) return;
@@ -158,7 +166,24 @@ export function usePaste() {
       e.preventDefault();
       void addFiles(list);
     };
+    // A file field takes its own drops.
+    const outside = (e: DragEvent) => e.dataTransfer?.types.includes("Files") && !(e.target as HTMLElement | null)?.closest?.('input[type="file"]');
+    const over = (e: DragEvent) => outside(e) && e.preventDefault();
+    const drop = (e: DragEvent) => {
+      if (e.defaultPrevented || !outside(e)) return;
+      e.preventDefault();
+      void filesFromDrop(e.dataTransfer!).then(addFiles);
+    };
     addEventListener("paste", paste);
-    return () => removeEventListener("paste", paste);
+    addEventListener("dragover", over);
+    addEventListener("drop", drop);
+    (window as { launchQueue?: LaunchQueue }).launchQueue?.setConsumer(({ files }) => {
+      if (files?.length) void Promise.all(files.map((f) => f.getFile())).then(addFiles);
+    });
+    return () => {
+      removeEventListener("paste", paste);
+      removeEventListener("dragover", over);
+      removeEventListener("drop", drop);
+    };
   }, []);
 }
