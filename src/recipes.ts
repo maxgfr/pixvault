@@ -36,7 +36,13 @@ export function toRecipe(x: unknown): Recipe | null {
   return { name: typeof x.name === "string" ? x.name : "", steps, output: options(x.output) };
 }
 
-export const encodeRecipe = (r: Recipe) => btoa(unescape(encodeURIComponent(JSON.stringify(r)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+/** The settings a link or the storage can hold: a file (a logo, a colour table) stays on this page. */
+const plain = (r: Recipe): Recipe => ({ ...r, steps: r.steps.map((s) => ({ ...s, options: options(s.options) })), output: options(r.output) });
+
+/** Whether a step uses a file, which neither a link nor a saved recipe carries. */
+export const hasFiles = (r: Recipe) => r.steps.some((s) => Object.values(s.options).some((v) => v instanceof Uint8Array));
+
+export const encodeRecipe = (r: Recipe) => btoa(unescape(encodeURIComponent(JSON.stringify(plain(r))))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 export function decodeRecipe(s: string): Recipe | null {
   try {
@@ -79,7 +85,7 @@ export function changeRecipes(change: (saved: Recipe[]) => Recipe[]): { recipes:
     const { others, unreadable } = read();
     // Whatever was there and is not a list gets a place of its own before it is replaced.
     if (unreadable) localStorage.setItem(`${KEY}-unreadable`, unreadable);
-    localStorage.setItem(KEY, JSON.stringify([...recipes, ...others]));
+    localStorage.setItem(KEY, JSON.stringify([...recipes.map(plain), ...others]));
     kept = [];
     return { recipes, stored: true };
   } catch {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { changeRecipes, decodeRecipe, encodeRecipe, type Recipe, savedRecipes, toRecipe } from "./recipes.ts";
+import { changeRecipes, decodeRecipe, encodeRecipe, hasFiles, type Recipe, savedRecipes, toRecipe } from "./recipes.ts";
 
 let store: Record<string, string> = {};
 const real = globalThis.localStorage;
@@ -15,6 +15,16 @@ const mine: Recipe = { name: "Été", steps: [{ tool: "resize", options: { by: "
 
 test("a recipe goes through a link and comes back", () => {
   expect(decodeRecipe(encodeRecipe(mine))).toEqual(mine);
+});
+
+test("a logo goes neither into the link nor into the storage", () => {
+  const branded: Recipe = { name: "Branded", steps: [{ tool: "watermark", options: { kind: "image", size: 20, logo: new Uint8Array(714).fill(9) } }], output: {} };
+  const without = { ...branded, steps: [{ tool: "watermark", options: { kind: "image", size: 20 } }] };
+  expect(encodeRecipe(branded)).toBe(encodeRecipe(without));
+  expect(decodeRecipe(encodeRecipe(branded))).toEqual(without);
+  changeRecipes((s) => [...s, branded]);
+  expect(JSON.parse(store["pixvault-recipes"]!)).toEqual([without]);
+  expect([hasFiles(branded), hasFiles(without)]).toEqual([true, false]);
 });
 
 test("a link or a storage with something else in it never breaks the page", () => {

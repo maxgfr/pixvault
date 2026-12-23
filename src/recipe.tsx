@@ -7,7 +7,7 @@ import { DropMat } from "./home.tsx";
 import { FieldList } from "./fields.tsx";
 import { bytes as fmtBytes, photos as nPhotos, useLang } from "./i18n.ts";
 import { Icon } from "./icons.tsx";
-import { changeRecipes, decodeRecipe, encodeRecipe, type Recipe, savedRecipes, type Step, STEP_TOOLS } from "./recipes.ts";
+import { changeRecipes, decodeRecipe, encodeRecipe, hasFiles, type Recipe, savedRecipes, type Step, STEP_TOOLS } from "./recipes.ts";
 import { Results } from "./results.tsx";
 import { useRunner } from "./run.ts";
 import { useSelection } from "./selection.ts";
@@ -183,6 +183,14 @@ export function RecipePage() {
                 <Icon name="copy" size={16} /> {copied === "yes" ? t("Link copied", "Lien copié") : copied === "no" ? t("Could not copy", "Copie impossible") : t("Copy a link", "Copier un lien")}
               </button>
             </div>
+            {hasFiles(recipe) ? (
+              <p className="note">
+                {t(
+                  "The files used in the steps (a logo, a .cube table) are not part of the link nor of the saved recipe: they are to be chosen again.",
+                  "Les fichiers utilisés dans les étapes (un logo, une table .cube) ne font partie ni du lien ni de la recette enregistrée : il faudra les choisir à nouveau.",
+                )}
+              </p>
+            ) : null}
             {unsaved ? (
               <p className="error-text" role="alert">
                 {t(
