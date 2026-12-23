@@ -3,6 +3,7 @@ import { takeShared } from "./files.ts";
 import { Home, useIncoming } from "./home.tsx";
 import { setLang, useLang } from "./i18n.ts";
 import { Icon } from "./icons.tsx";
+import { mayLeave } from "./leaving.ts";
 import { Privacy } from "./privacy.tsx";
 import { RecipePage } from "./recipe.tsx";
 import { ToolView } from "./tool-view.tsx";
@@ -16,8 +17,11 @@ function useRoute(): string {
   const get = () => location.hash.replace(/^#\/?/, "").split("?")[0] ?? "";
   const [route, setRoute] = useState(get);
   useEffect(() => {
-    const on = () => {
-      setRoute(get());
+    let shown = get();
+    const on = (e: HashChangeEvent) => {
+      if (get() !== shown && !mayLeave()) return history.pushState(null, "", e.oldURL);
+      shown = get();
+      setRoute(shown);
       window.scrollTo(0, 0);
       document.getElementById("main")?.focus({ preventScroll: true });
     };

@@ -96,6 +96,31 @@ test("another page's data under the recipes key does not break the page, nor get
   await w.assertClean();
 });
 
+test("another page of the site asks before losing results that were not downloaded", async ({ page }) => {
+  await add(page, ["plain.jpg"]);
+  await page.goto("./#/rotate");
+  await run(page);
+  const home = page.getByRole("link", { name: "Your photos", exact: true }).first();
+  const said: string[] = [];
+  page.once("dialog", (d) => (said.push(d.message()), void d.dismiss()));
+  await home.click();
+  await expect.poll(() => said.length).toBe(1);
+  expect(said[0]).toContain("not downloaded yet");
+  await expect(results(page)).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/rotate");
+  page.once("dialog", (d) => (said.push(d.message()), void d.accept()));
+  await home.click();
+  await expect(page.locator(".mat")).toHaveCount(1);
+  expect(said).toHaveLength(2);
+  // Downloaded, nothing is lost: no question.
+  await page.goto("./#/rotate");
+  await run(page);
+  await download(page);
+  await home.click();
+  await expect(page.locator(".mat")).toHaveCount(1);
+  expect(said).toHaveLength(2);
+});
+
 test("the skip link stays on the page", async ({ page }) => {
   await page.goto("./#/rotate");
   await expect(page.getByRole("heading", { level: 1, name: "Rotate" })).toBeVisible();
@@ -200,6 +225,8 @@ test("a browser that blocks site data still opens the page and edits", async ({ 
   await add(page, ["gps.jpg"]);
   await page.goto("./#/strip");
   await run(page);
+  // The result was not downloaded: leaving it is a choice.
+  page.once("dialog", (d) => void d.accept());
   await page.goto("./#/recipe");
   await page.getByLabel("Recipe name").fill("Mine");
   await page.getByRole("button", { name: "Save", exact: true }).click();

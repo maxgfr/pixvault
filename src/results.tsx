@@ -8,6 +8,7 @@ import type { Output } from "./engine/run/types.ts";
 import { canSaveToFolder, canShare, download, downloadZip, saveToFolder, share } from "./files.ts";
 import { bytes, delta, errorText, photos as nPhotos, useLang } from "./i18n.ts";
 import { Icon } from "./icons.tsx";
+import { beforeLeaving } from "./leaving.ts";
 import type { Outcome } from "./run.ts";
 import { reportsOf } from "./run.ts";
 import type { ToolDef } from "./tools/types.ts";
@@ -78,6 +79,12 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
     return () => removeEventListener("beforeunload", warn);
   }, [saved, files.length]);
 
+  /** Neither taken away nor put among the photos: gone as soon as this list is. */
+  const atRisk = rows.some((r) => r.file && !taken.has(r.key) && !kept.has(r.key));
+  const leave = () => confirm(t("These results are not downloaded yet, and leaving loses them. Leave anyway?", "Ces résultats ne sont pas encore téléchargés, et quitter les perd. Quitter quand même ?"));
+  // The same for another page of the site.
+  useEffect(() => (atRisk ? beforeLeaving(leave) : undefined), [atRisk, lang]);
+
   const keep = (r: Row) => {
     if (!r.file) return;
     const src = r.outcome.inputs[0];
@@ -146,7 +153,8 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
           <button type="button" className="secondary" onClick={() => rows.forEach((r) => !kept.has(r.key) && keep(r))} disabled={kept.size === rows.filter((r) => r.file).length}>
             <Icon name="layers" /> {perPhoto ? t("Use these versions", "Utiliser ces versions") : t("Add to your photos", "Ajouter à vos photos")}
           </button>
-          <button type="button" className="link" onClick={onBack}>
+          {/* Another try with the same photos takes a click, except where a model may have worked for minutes. */}
+          <button type="button" className="link" onClick={() => (!tool.model || !atRisk || leave()) && onBack()}>
             {t("Change the settings", "Modifier les réglages")}
           </button>
         </div>
