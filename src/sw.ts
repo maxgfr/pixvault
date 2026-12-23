@@ -22,7 +22,8 @@ sw.addEventListener("install", (event: ExtendableEvent) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((c) => c.addAll(precache.map(abs)))
+      // Past the browser's own cache: Pages lets it keep a file ten minutes, and an old page with a new worker would not work.
+      .then((c) => c.addAll(precache.map((p) => new Request(abs(p), { cache: "reload" }))))
       .then(() => sw.skipWaiting()),
   );
 });
