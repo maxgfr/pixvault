@@ -1,6 +1,8 @@
 // JPEG segment surgery: list, drop and insert APPn segments without touching
 // the compressed image data, so metadata changes are lossless.
 
+import { tiffOrientation } from "./exif-write.ts";
+
 export interface Segment {
   marker: number;
   /** Offset of the 0xFF marker byte. */
@@ -30,6 +32,30 @@ export function segments(b: Uint8Array): { list: Segment[]; scanAt: number } {
   return { list, scanAt: p };
 }
 
+/**
+ * Where the picture ends: just after its EOI marker (the end of the file when
+ * it is cut short). What follows is not the picture: a motion photo's video,
+ * a depth map or a second JPEG, each with details of its own.
+ */
+export function jpegEnd(b: Uint8Array): number {
+  let p = segments(b).scanAt;
+  while (p + 1 < b.length) {
+    if (b[p] !== 0xff) {
+      p = b.indexOf(0xff, p);
+      if (p < 0) break;
+      continue;
+    }
+    const m = b[p + 1]!;
+    if (m === 0xd9) return p + 2;
+    // Stuffed bytes, fill bytes and restart markers belong to the compressed data.
+    if (m === 0xff) p++;
+    else if (m === 0 || (m >= 0xd0 && m <= 0xd7)) p += 2;
+    // A progressive photo has tables and more scans in between.
+    else p += 2 + ((b[p + 2]! << 8) | b[p + 3]!);
+  }
+  return b.length;
+}
+
 const ascii = (b: Uint8Array, at: number, s: string) => [...s].every((c, i) => b[at + i] === c.charCodeAt(0));
 
 export type SegmentKind = "exif" | "xmp" | "icc" | "iptc" | "comment" | "jfif" | "adobe" | "mpf" | "other-app" | "image";
@@ -48,8 +74,8 @@ export function kindOf(b: Uint8Array, s: Segment): SegmentKind {
   return "image";
 }
 
-/** Rebuild the file keeping only the segments `keep` accepts, plus `insert` right after SOI. */
-export function rebuild(b: Uint8Array, keep: (kind: SegmentKind, s: Segment) => boolean, insert: Uint8Array[] = []): Uint8Array {
+/** Rebuild the file keeping only the segments `keep` accepts, plus `insert` right after SOI. The compressed data runs to `end`. */
+export function rebuild(b: Uint8Array, keep: (kind: SegmentKind, s: Segment) => boolean, insert: Uint8Array[] = [], end = b.length): Uint8Array {
   const { list, scanAt } = segments(b);
   const parts: Uint8Array[] = [b.subarray(0, 2)];
   // JFIF must stay first when present.
@@ -60,7 +86,7 @@ export function rebuild(b: Uint8Array, keep: (kind: SegmentKind, s: Segment) => 
     if (s === jfif) continue;
     if (keep(kindOf(b, s), s)) parts.push(b.subarray(s.at, s.at + s.len));
   }
-  parts.push(b.subarray(scanAt));
+  parts.push(b.subarray(scanAt, end));
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let o = 0;
   for (const p of parts) {
@@ -91,20 +117,5 @@ export function exifTiff(b: Uint8Array): Uint8Array | null {
 /** EXIF orientation (1–8) of a JPEG, 1 when absent. */
 export function jpegOrientation(b: Uint8Array): number {
   const t = exifTiff(b);
-  if (!t || t.length < 8) return 1;
-  const le = t[0] === 0x49;
-  const u16 = (at: number) => (le ? t[at]! | (t[at + 1]! << 8) : (t[at]! << 8) | t[at + 1]!);
-  const u32 = (at: number) => (le ? t[at]! | (t[at + 1]! << 8) | (t[at + 2]! << 16) | (t[at + 3]! << 24) : (t[at]! << 24) | (t[at + 1]! << 16) | (t[at + 2]! << 8) | t[at + 3]!) >>> 0;
-  const ifd = u32(4);
-  if (ifd + 2 > t.length) return 1;
-  const n = u16(ifd);
-  for (let i = 0; i < n; i++) {
-    const e = ifd + 2 + i * 12;
-    if (e + 12 > t.length) break;
-    if (u16(e) === 0x0112) {
-      const v = u16(e + 8);
-      return v >= 1 && v <= 8 ? v : 1;
-    }
-  }
-  return 1;
+  return (t && tiffOrientation(t)) ?? 1;
 }

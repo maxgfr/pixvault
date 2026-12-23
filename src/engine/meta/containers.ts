@@ -4,8 +4,10 @@
 // scrubbed in place, byte for byte, so every offset in the file stays valid.
 
 import { type Format, sniff } from "../formats.ts";
-import { reader, TAG, tiffOrder, TYPE_SIZE } from "./exif-write.ts";
-import { appSegment, isJpeg, kindOf, rebuild, segments } from "./jpeg.ts";
+import { DecodeError } from "../errors.ts";
+import { parseTiff, reader, TAG, type TiffDoc, tiffOrder, TYPE_SIZE } from "./exif-write.ts";
+import { blankIptcPlaces, blankPhotoshopPlaces } from "./iptc.ts";
+import { appSegment, isJpeg, jpegEnd, kindOf, rebuild, segments } from "./jpeg.ts";
 
 const enc = new TextEncoder();
 const latin1 = new TextDecoder("latin1");
@@ -85,7 +87,12 @@ function pngRebuild(b: Uint8Array, keep: (c: Chunk) => boolean, add: Uint8Array[
       continue;
     }
     if (keep(c)) parts.push(b.subarray(c.at, c.at + 12 + c.len));
+    if (c.type === "IEND") return concat(parts);
   }
+  // A file cut short: its last, incomplete chunk still holds part of the picture.
+  const last = pngChunks(b).at(-1);
+  const rest = last ? last.at + 12 + last.len : b.length;
+  if (ascii(b, rest + 4, "IDAT")) parts.push(b.subarray(rest));
   return concat(parts);
 }
 
@@ -131,13 +138,13 @@ function webpInfo(b: Uint8Array, chunks: Chunk[]): { w: number; h: number; alpha
 }
 
 /** Rebuild a WebP: chunks `keep` accepts, plus EXIF/XMP at the end, with VP8X flags that match. */
-function webpRebuild(b: Uint8Array, keep: (c: Chunk) => boolean, exif?: Uint8Array, xmp?: string): Uint8Array {
+function webpRebuild(b: Uint8Array, keep: (c: Chunk) => boolean, exif?: Uint8Array, xmp?: Uint8Array): Uint8Array {
   const chunks = webpChunks(b);
   const info = webpInfo(b, chunks);
   const kept = chunks.filter((c) => c.type !== "VP8X" && keep(c));
   const body = kept.map((c) => b.subarray(c.at, c.at + 8 + c.len + (c.len & 1)));
   if (exif) body.push(webpChunk("EXIF", exif));
-  if (xmp) body.push(webpChunk("XMP ", enc.encode(xmp)));
+  if (xmp) body.push(webpChunk("XMP ", xmp));
   const types = new Set(kept.map((c) => c.type));
   if (exif) types.add("EXIF");
   if (xmp) types.add("XMP ");
@@ -179,10 +186,14 @@ export function setMeta(b: Uint8Array, change: { exif?: Uint8Array | null; xmp?:
   const { exif, xmp } = change;
   if (format === "jpeg") {
     const insert: Uint8Array[] = [];
-    if (exif && exif.length <= MAX_JPEG_EXIF) insert.push(appSegment(0xe1, concat([EXIF_HEADER, exif])));
+    if (exif) {
+      if (exif.length > MAX_JPEG_EXIF) throw new DecodeError("these details are too long for a JPEG file (64 KB at most)", "bad-options");
+      insert.push(appSegment(0xe1, concat([EXIF_HEADER, exif])));
+    }
     if (xmp) {
       const payload = concat([enc.encode(XMP_NS), enc.encode(xmp)]);
-      if (payload.length <= 65533) insert.push(appSegment(0xe1, payload));
+      if (payload.length > 65533) throw new DecodeError("these details are too long for a JPEG file (64 KB at most)", "bad-options");
+      insert.push(appSegment(0xe1, payload));
     }
     return rebuild(b, (kind) => !(kind === "exif" && exif !== undefined) && !(kind === "xmp" && xmp !== undefined), insert);
   }
@@ -200,7 +211,7 @@ export function setMeta(b: Uint8Array, change: { exif?: Uint8Array | null; xmp?:
       b,
       (c) => c.type !== "EXIF" && c.type !== "XMP ",
       exif ?? (keepExif ? b.slice(keepExif.at + 8, keepExif.at + 8 + keepExif.len) : undefined),
-      xmp ?? (keepXmp ? latin1.decode(b.subarray(keepXmp.at + 8, keepXmp.at + 8 + keepXmp.len)) : undefined),
+      xmp ? enc.encode(xmp) : keepXmp ? b.slice(keepXmp.at + 8, keepXmp.at + 8 + keepXmp.len) : undefined,
     );
   }
   return b;
@@ -226,17 +237,55 @@ export function locateExif(b: Uint8Array, format: Format | null = sniff(b)): { a
     const skip = ascii(b, c.at + 8, "Exif\0\0") ? 6 : 0;
     return { at: c.at + 8 + skip, len: c.len - skip };
   }
-  if (format === "tiff" || format === "raw") return tiffOrder(b) !== null ? { at: 0, len: b.length } : scanExif(b);
-  return scanExif(b);
+  if ((format === "tiff" || format === "raw") && tiffOrder(b) !== null) return { at: 0, len: b.length };
+  const at = embeddedTiffs(b)[0];
+  return at === undefined ? null : { at, len: b.length - at };
 }
 
-/** "Exif\0\0" followed by a TIFF header (HEIF/AVIF Exif items, JXL Exif boxes, CR3…). */
-function scanExif(b: Uint8Array): { at: number; len: number } | null {
-  for (let i = 0; i + 14 <= b.length; i++) {
-    if (b[i] !== 0x45 || !ascii(b, i, "Exif\0\0")) continue;
-    if (tiffOrder(b.subarray(i + 6)) !== null) return { at: i + 6, len: b.length - i - 6 };
+/**
+ * Every EXIF payload inside a container pixvault does not take apart: the
+ * Exif item of a HEIC or AVIF (whose "Exif" header is optional), a JPEG XL
+ * Exif box, the CMT boxes of a CR3, the previews inside a RAW file. A TIFF
+ * header alone could be chance; one that leads to a directory of well-formed
+ * entries is not.
+ */
+export function embeddedTiffs(b: Uint8Array, from = 0): number[] {
+  const out: number[] = [];
+  for (let i = from; i + 26 <= b.length; i++) {
+    const c = b[i]!;
+    if ((c !== 0x49 && c !== 0x4d) || b[i + 1] !== c) continue;
+    const le = c === 0x49;
+    if (b[i + (le ? 2 : 3)] !== 0x2a || b[i + (le ? 3 : 2)] !== 0) continue;
+    const { u16, u32 } = reader(b, le);
+    const ifd = i + u32(i + 4);
+    if (ifd < i + 8 || ifd + 2 > b.length) continue;
+    const n = u16(ifd);
+    if (n < 1 || n > 512 || ifd + 2 + n * 12 > b.length) continue;
+    let sound = true;
+    for (let k = 0; k < n && sound; k++) sound = TYPE_SIZE[u16(ifd + 2 + k * 12 + 2)] !== undefined || u16(ifd + 2 + k * 12 + 2) === 13;
+    if (sound) out.push(i);
   }
-  return null;
+  return out;
+}
+
+/** The name of the box right before an EXIF payload: a CR3 keeps its directories in CMT1 to CMT4. */
+const boxBefore = (b: Uint8Array, at: number) => (at < 4 ? "" : latin1.decode(b.subarray(at - 4, at)));
+
+/** The EXIF of a file as directories; a CR3's, spread over several boxes, put back together. */
+export function exifDoc(b: Uint8Array, format: Format | null = sniff(b)): TiffDoc | null {
+  const loc = locateExif(b, format);
+  if (!loc) return null;
+  const doc = parseTiff(b.subarray(loc.at, loc.at + loc.len));
+  if (doc && format === "raw" && boxBefore(b, loc.at) === "CMT1") {
+    for (const at of embeddedTiffs(b, loc.at + 1)) {
+      const box = boxBefore(b, at);
+      if (box !== "CMT2" && box !== "CMT4") continue;
+      const part = parseTiff(b.subarray(at))?.ifd0 ?? [];
+      if (box === "CMT2") doc.exif = part;
+      else doc.gps = part;
+    }
+  }
+  return doc;
 }
 
 /** Byte ranges of XMP packets anywhere in the file. */
@@ -266,8 +315,9 @@ export function locateXmp(b: Uint8Array): { at: number; len: number }[] {
   return out;
 }
 
-const XMP_GPS = /exif:GPS|GPSLatitude|GPSLongitude|photoshop:City|Iptc4xmpCore:Location|LocationShown|LocationCreated/i;
+const XMP_GPS = /exif:GPS|GPSLatitude|GPSLongitude|photoshop:(?:City|State|Country)|Iptc4xmpCore:(?:Location|CountryCode)|LocationShown|LocationCreated/i;
 export const xmpHasGps = (xml: string) => XMP_GPS.test(xml);
+const XMP_PRIVATE = /SerialNumber|OwnerName/;
 
 // ── In-place EXIF scrubbing ──────────────────────────────────────────────
 
@@ -276,24 +326,36 @@ export type ScrubMode = "gps" | "private" | "all";
 const PRIVATE_TAGS = new Set<number>([TAG.BodySerialNumber, TAG.LensSerialNumber, TAG.CameraOwnerName, TAG.ImageUniqueID, TAG.MakerNote, TAG.CameraSerialNumber]);
 /** What "all" blanks in a TIFF/RAW IFD0, whose other tags describe the image itself. */
 const IFD0_DETAILS = new Set<number>([TAG.ImageDescription, TAG.Make, TAG.Model, TAG.Software, TAG.DateTime, TAG.Artist, TAG.HostComputer, TAG.Copyright, TAG.XMP, TAG.IPTC, TAG.Photoshop, TAG.CameraSerialNumber]);
+const DNG_VERSION = 0xc612;
 
 export interface ScrubResult {
-  /** What was found and blanked: "gps", "serial", "owner", "maker-note", "exif", "thumbnail", "details". */
+  /** What was found and blanked: "gps", "serial", "owner", "maker-note", "exif", "thumbnail", "details", "iptc". */
   removed: string[];
+  /** What a RAW file cannot be developed without, so it stays: "maker-note", "model". */
+  kept: string[];
 }
 
 /**
  * Blank EXIF in place inside `tiff` (a view into the file, mutated). Lengths
  * never change. `standalone` is true when the whole file is this TIFF (TIFF,
- * RAW): its IFD0 then describes the image and only detail tags are blanked.
+ * RAW): its directories then describe the image and only detail tags are
+ * blanked. `role` says what a directory holds when it is not a whole EXIF
+ * (the boxes of a CR3).
  */
-export function scrubTiff(tiff: Uint8Array, mode: ScrubMode, standalone = false): ScrubResult {
+export function scrubTiff(tiff: Uint8Array, mode: ScrubMode, standalone = false, role: "whole" | "raw" | "exif" | "gps" = "whole"): ScrubResult {
   const removed = new Set<string>();
+  const kept = new Set<string>();
+  const result = () => ({ removed: [...removed], kept: [...kept] });
   const le = tiffOrder(tiff);
-  if (le === null) return { removed: [] };
+  if (le === null) return result();
   const { u16, u32 } = reader(tiff, le);
   const seen = new Set<number>();
   const valid = (at: number) => at >= 8 && at + 2 <= tiff.length && !seen.has(at) && at + 2 + u16(at) * 12 + 4 <= tiff.length;
+  const entries = (at: number) => Array.from({ length: u16(at) }, (_, i) => at + 2 + i * 12);
+  const pointer = (at: number, tag: number) => {
+    const e = entries(at).find((x) => u16(x) === tag);
+    return e === undefined ? 0 : u32(e + 8);
+  };
   const entryData = (e: number): [number, number] | null => {
     const size = (TYPE_SIZE[u16(e + 2)] ?? 0) * u32(e + 4);
     if (!size) return null;
@@ -301,103 +363,141 @@ export function scrubTiff(tiff: Uint8Array, mode: ScrubMode, standalone = false)
     const at = u32(e + 8);
     return at + size <= tiff.length ? [at, size] : null;
   };
-  const zero = (range: [number, number] | null, fill = 0) => {
-    if (range) tiff.fill(fill, range[0], range[0] + range[1]);
-  };
   /** Blank one entry's value; the entry stays (an empty string, zeroed numbers). */
   const blankValue = (e: number) => {
-    const tag = u16(e);
-    zero(entryData(e), tag === TAG.XMP ? 0x20 : 0);
+    const range = entryData(e);
+    if (range) tiff.fill(u16(e) === TAG.XMP ? 0x20 : 0, range[0], range[0] + range[1]);
   };
   /** Blank a whole directory: values, entries, count. */
   const emptyIfd = (at: number) => {
     if (!valid(at)) return;
     seen.add(at);
-    const n = u16(at);
-    for (let i = 0; i < n; i++) {
-      const e = at + 2 + i * 12;
-      const tag = u16(e);
-      if (tag === TAG.InteropIFD) emptyIfd(u32(e + 8));
-      if (tag === TAG.MakerNote) removed.add("maker-note");
+    const list = entries(at);
+    for (const e of list) {
+      if (u16(e) === TAG.InteropIFD) emptyIfd(u32(e + 8));
+      if (u16(e) === TAG.MakerNote) removed.add("maker-note");
       blankValue(e);
     }
-    tiff.fill(0, at, at + 2 + n * 12 + 4);
+    tiff.fill(0, at, at + 2 + list.length * 12 + 4);
+  };
+  const scrubExif = (at: number, raw: boolean) => {
+    if (!at || !valid(at) || !u16(at)) return;
+    if (mode === "private") {
+      for (const e of entries(at)) {
+        const tag = u16(e);
+        if (!PRIVATE_TAGS.has(tag)) continue;
+        if (tag === TAG.MakerNote && raw) {
+          kept.add("maker-note");
+          continue;
+        }
+        removed.add(tag === TAG.MakerNote ? "maker-note" : tag === TAG.CameraOwnerName ? "owner" : "serial");
+        blankValue(e);
+      }
+    } else if (mode === "all") {
+      removed.add("exif");
+      if (!raw || !entries(at).some((e) => u16(e) === TAG.MakerNote)) return emptyIfd(at);
+      kept.add("maker-note");
+      for (const e of entries(at)) if (u16(e) !== TAG.MakerNote) blankValue(e);
+    }
   };
 
   const ifd0 = u32(4);
-  if (!valid(ifd0)) return { removed: [] };
-  seen.add(ifd0);
-  const n0 = u16(ifd0);
-  let exifAt = 0;
-  let gpsAt = 0;
-  for (let i = 0; i < n0; i++) {
-    const e = ifd0 + 2 + i * 12;
-    const tag = u16(e);
-    if (tag === TAG.ExifIFD) exifAt = u32(e + 8);
-    if (tag === TAG.GPSIFD) gpsAt = u32(e + 8);
-  }
-  const next = ifd0 + 2 + n0 * 12;
-  const ifd1 = u32(next);
-
-  if (gpsAt && valid(gpsAt) && u16(gpsAt) > 0) {
+  if (!valid(ifd0)) return result();
+  if (role === "gps") {
     removed.add("gps");
-    emptyIfd(gpsAt);
+    emptyIfd(ifd0);
+    return result();
   }
-  if (mode === "private" && exifAt && valid(exifAt)) {
-    const n = u16(exifAt);
-    for (let i = 0; i < n; i++) {
-      const e = exifAt + 2 + i * 12;
-      const tag = u16(e);
-      if (!PRIVATE_TAGS.has(tag)) continue;
-      removed.add(tag === TAG.MakerNote ? "maker-note" : tag === TAG.CameraOwnerName ? "owner" : "serial");
-      blankValue(e);
+  if (role === "exif") {
+    scrubExif(ifd0, true);
+    return result();
+  }
+  // A RAW file is developed from its maker notes and its camera's name. A DNG carries what it needs elsewhere.
+  const exif0 = pointer(ifd0, TAG.ExifIFD);
+  const raw =
+    role === "raw" || (standalone && (u16(2) !== 0x2a || (exif0 !== 0 && valid(exif0) && pointer(exif0, TAG.MakerNote) !== 0 && !entries(ifd0).some((e) => u16(e) === DNG_VERSION))));
+
+  // A TIFF can hold several pages, each with its own details; an EXIF block holds the photo's and its thumbnail's.
+  for (let ifd = ifd0; ifd && valid(ifd); ) {
+    seen.add(ifd);
+    const list = entries(ifd);
+    const next = u32(ifd + 2 + list.length * 12);
+    const gpsAt = pointer(ifd, TAG.GPSIFD);
+    if (gpsAt && valid(gpsAt) && u16(gpsAt) > 0) {
+      removed.add("gps");
+      emptyIfd(gpsAt);
     }
-  }
-  if (mode !== "gps") {
-    for (let i = 0; i < n0; i++) {
-      const e = ifd0 + 2 + i * 12;
+    scrubExif(pointer(ifd, TAG.ExifIFD), raw);
+    for (const e of list) {
       const tag = u16(e);
-      if (tag === TAG.CameraSerialNumber) {
+      if (mode !== "all" && (tag === TAG.IPTC || tag === TAG.Photoshop)) {
+        const range = entryData(e);
+        const view = range && tiff.subarray(range[0], range[0] + range[1]);
+        if (view && (tag === TAG.IPTC ? blankIptcPlaces(view) : blankPhotoshopPlaces(view))) removed.add("iptc");
+      } else if (mode !== "gps" && tag === TAG.CameraSerialNumber) {
         removed.add("serial");
         blankValue(e);
-      } else if (mode === "all" && (standalone ? IFD0_DETAILS.has(tag) : tag !== TAG.ExifIFD && tag !== TAG.GPSIFD)) {
+      } else if (mode === "all" && raw && (tag === TAG.Make || tag === TAG.Model)) {
+        kept.add("model");
+      } else if (mode === "all" && (standalone || role === "raw" ? IFD0_DETAILS.has(tag) : tag !== TAG.ExifIFD && tag !== TAG.GPSIFD && tag !== TAG.Orientation)) {
         removed.add("details");
         blankValue(e);
       }
     }
-  }
-  if (mode === "all") {
-    if (exifAt && valid(exifAt) && u16(exifAt) > 0) {
-      removed.add("exif");
-      emptyIfd(exifAt);
+    if (standalone) {
+      ifd = next;
+      continue;
     }
-    if (!standalone) {
+    if (mode === "all" && role === "whole") {
       // The thumbnail can show the photo before it was cropped.
-      if (ifd1 && valid(ifd1)) {
-        const n = u16(ifd1);
-        let thumbAt = 0;
-        let thumbLen = 0;
-        for (let i = 0; i < n; i++) {
-          const e = ifd1 + 2 + i * 12;
-          if (u16(e) === TAG.JPEGInterchangeFormat) thumbAt = u32(e + 8);
-          if (u16(e) === TAG.JPEGInterchangeFormatLength) thumbLen = u32(e + 8);
-        }
+      if (next && valid(next)) {
+        const thumbAt = pointer(next, TAG.JPEGInterchangeFormat);
+        const thumbLen = pointer(next, TAG.JPEGInterchangeFormatLength);
         if (thumbAt && thumbLen && thumbAt + thumbLen <= tiff.length) {
           tiff.fill(0, thumbAt, thumbAt + thumbLen);
           removed.add("thumbnail");
         }
-        emptyIfd(ifd1);
+        emptyIfd(next);
       }
-      // An empty IFD0, still a valid TIFF header.
-      tiff.fill(0, ifd0, ifd0 + 2 + n0 * 12 + 4);
+      // Still a valid TIFF: an empty directory, or one that only says which way is up.
+      const up = list.find((e) => u16(e) === TAG.Orientation);
+      const entry = up !== undefined && u16(up + 8) > 1 ? tiff.slice(up, up + 12) : null;
+      tiff.fill(0, ifd, ifd + 2 + list.length * 12 + 4);
+      if (entry) {
+        tiff[ifd + (le ? 0 : 1)] = 1;
+        tiff.set(entry, ifd + 2);
+      }
     }
+    break;
   }
-  return { removed: [...removed] };
+  return result();
 }
 
 /** Blank an XMP packet in place with spaces (still a valid, empty packet area). */
 function blankRange(b: Uint8Array, r: { at: number; len: number }) {
   b.fill(0x20, r.at, r.at + r.len);
+}
+
+/** "+43.2965+005.3698/": the position a phone writes in a video. */
+const ISO6709 = /[+-]\d{2}\.\d{2,}[+-]\d{3}\.\d{2,}(?:[+-]\d+(?:\.\d+)?)?(?:CRS\w+)?\//g;
+
+/** Blank the position inside a video joined to a photo (motion photos), in place. */
+function scrubVideo(b: Uint8Array): boolean {
+  let found = false;
+  const text = latin1.decode(b);
+  for (const m of text.matchAll(ISO6709)) {
+    b.fill(0x20, m.index, m.index + m[0].length);
+    found = true;
+  }
+  // The 3GPP location box holds its numbers in binary.
+  for (let i = text.indexOf("loci"); i >= 4; i = text.indexOf("loci", i + 4)) {
+    const size = new DataView(b.buffer, b.byteOffset + i - 4).getUint32(0);
+    if (size < 24 || size > 1024 || i - 4 + size > b.length) continue;
+    b.fill(0, i + 4, i - 4 + size);
+    b.set(enc.encode("free"), i);
+    found = true;
+  }
+  return found;
 }
 
 // ── Strip ────────────────────────────────────────────────────────────────
@@ -407,50 +507,148 @@ export type StripMode = "all" | "gps" | "private";
 export interface StripResult {
   bytes: Uint8Array;
   removed: string[];
+  /** Details left in place because the file is useless without them (RAW). */
+  kept: string[];
 }
 
-/** A minimal EXIF holding only an orientation, so an un-rotated JPEG stays upright. */
+/** A minimal EXIF holding only an orientation, so an un-rotated photo stays upright. */
 function orientationOnly(o: number): Uint8Array {
   const t = new Uint8Array(8 + 2 + 12 + 4);
   t.set([0x49, 0x49, 0x2a, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, o & 255, 0, 0, 0]);
   return t;
 }
 
+/** The PNG chunks that make the picture: everything else is dropped with "all". */
+const PNG_IMAGE = new Set("IHDR PLTE IDAT IEND tRNS gAMA cHRM sRGB iCCP cICP mDCV mDCv cLLI cLLi sBIT bKGD hIST pHYs acTL fcTL fdAT".split(" "));
+const WEBP_IMAGE = new Set(["VP8X", "VP8 ", "VP8L", "ALPH", "ANIM", "ANMF", "ICCP"]);
+
+/** The GIF blocks that hold text or application data, with what they are; null when the file cannot be followed. */
+function gifExtras(b: Uint8Array): { at: number; end: number; kind: "comment" | "xmp" | "app" }[] | null {
+  const out: { at: number; end: number; kind: "comment" | "xmp" | "app" }[] = [];
+  const table = (flags: number) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
+  const skip = (p: number) => {
+    while (p < b.length && b[p]) p += b[p]! + 1;
+    return p + 1;
+  };
+  let p = 13 + table(b[10]!);
+  while (p < b.length) {
+    if (b[p] === 0x3b) return out;
+    if (b[p] === 0x2c) {
+      p = skip(p + 10 + table(b[p + 9]!) + 1);
+      continue;
+    }
+    if (b[p] !== 0x21) return null;
+    const label = b[p + 1];
+    const end = skip(p + 2);
+    if (label === 0xfe) out.push({ at: p, end, kind: "comment" });
+    if (label === 0xff && !/^(NETSCAPE2\.0|ANIMEXTS1\.0|ICCRGBG1012)$/.test(latin1.decode(b.subarray(p + 3, p + 14)))) out.push({ at: p, end, kind: ascii(b, p + 3, "XMP Data") ? "xmp" : "app" });
+    p = end;
+  }
+  return null;
+}
+
+function without(b: Uint8Array, ranges: { at: number; end: number }[]): Uint8Array {
+  const parts: Uint8Array[] = [];
+  let p = 0;
+  for (const r of ranges) {
+    parts.push(b.subarray(p, r.at));
+    p = r.end;
+  }
+  parts.push(b.subarray(p));
+  return concat(parts);
+}
+
+/** The top-level boxes of an ISO media file (HEIC, AVIF, JPEG XL). */
+function topBoxes(b: Uint8Array): { type: string; at: number; end: number; data: number }[] {
+  const out: { type: string; at: number; end: number; data: number }[] = [];
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let p = 0;
+  while (p + 8 <= b.length) {
+    let size = v.getUint32(p);
+    let data = p + 8;
+    if (size === 1 && p + 16 <= b.length) {
+      size = v.getUint32(p + 8) * 2 ** 32 + v.getUint32(p + 12);
+      data = p + 16;
+    } else if (size === 0) size = b.length - p;
+    if (size < data - p || p + size > b.length) break;
+    out.push({ type: latin1.decode(b.subarray(p + 4, p + 8)), at: p, end: p + size, data });
+    p += size;
+  }
+  return out;
+}
+
 /** Remove metadata without re-encoding: the image data is untouched. */
 export function strip(b: Uint8Array, mode: StripMode, orientation = 1): StripResult {
   const format = sniff(b);
   const removed = new Set<string>();
+  const kept = new Set<string>();
+  const note = (r: ScrubResult) => {
+    for (const x of r.removed) removed.add(x);
+    for (const x of r.kept) kept.add(x);
+  };
+  const done = (bytes: Uint8Array): StripResult => ({ bytes, removed: [...removed], kept: [...kept] });
+  const upright = orientation !== 1 ? orientationOnly(orientation) : undefined;
+
   if (mode === "all" && format === "jpeg") {
     const { list } = segments(b);
     for (const s of list) {
       const k = kindOf(b, s);
       if (k === "exif" || k === "xmp" || k === "iptc" || k === "comment" || k === "other-app" || k === "mpf") removed.add(k === "other-app" || k === "mpf" ? "app" : k);
     }
+    const end = jpegEnd(b);
+    if (b.subarray(end).some((x) => x !== 0)) removed.add("trailer");
     const keep = (k: string) => k === "jfif" || k === "icc" || k === "adobe" || k === "image";
-    return { bytes: rebuild(b, (k) => keep(k), orientation !== 1 ? [appSegment(0xe1, concat([EXIF_HEADER, orientationOnly(orientation)]))] : []), removed: [...removed] };
+    return done(rebuild(b, (k) => keep(k), upright ? [appSegment(0xe1, concat([EXIF_HEADER, upright]))] : [], end));
   }
   if (mode === "all" && format === "png") {
-    const drop = (c: Chunk) => c.type === "eXIf" || c.type === "tEXt" || c.type === "zTXt" || c.type === "iTXt" || c.type === "tIME";
-    for (const c of pngChunks(b)) if (drop(c)) removed.add(c.type === "eXIf" ? "exif" : isPngXmp(b, c) ? "xmp" : c.type === "tIME" ? "time" : "text");
-    return { bytes: pngRebuild(b, (c) => !drop(c)), removed: [...removed] };
+    for (const c of pngChunks(b)) {
+      if (!PNG_IMAGE.has(c.type)) removed.add(c.type === "eXIf" ? "exif" : isPngXmp(b, c) ? "xmp" : c.type === "tIME" ? "time" : c.type === "tEXt" || c.type === "zTXt" || c.type === "iTXt" ? "text" : "app");
+    }
+    return done(pngRebuild(b, (c) => PNG_IMAGE.has(c.type), upright ? [pngChunk("eXIf", upright)] : []));
   }
   if (mode === "all" && format === "webp") {
-    for (const c of webpChunks(b)) if (c.type === "EXIF" || c.type === "XMP ") removed.add(c.type === "EXIF" ? "exif" : "xmp");
-    return { bytes: webpRebuild(b, (c) => c.type !== "EXIF" && c.type !== "XMP "), removed: [...removed] };
+    for (const c of webpChunks(b)) if (!WEBP_IMAGE.has(c.type)) removed.add(c.type === "EXIF" ? "exif" : c.type === "XMP " ? "xmp" : "app");
+    return done(webpRebuild(b, (c) => WEBP_IMAGE.has(c.type), upright));
+  }
+  if (format === "gif") {
+    const extras = (gifExtras(b) ?? []).filter((x) => mode === "all" || (x.kind === "xmp" && isPersonal(latin1.decode(b.subarray(x.at, x.end)), mode)));
+    for (const x of extras) removed.add(x.kind);
+    return done(without(b, extras));
   }
 
   // Everything else is scrubbed in place on a copy.
   let out: Uint8Array = b.slice();
-  const loc = locateExif(out, format);
-  if (loc) {
-    const standalone = (format === "tiff" || format === "raw") && loc.at === 0;
-    for (const r of scrubTiff(out.subarray(loc.at, loc.at + loc.len), mode, standalone).removed) removed.add(r);
+  if (format === "jpeg") {
+    for (const s of segments(out).list) {
+      const k = kindOf(out, s);
+      if (k === "exif") note(scrubTiff(out.subarray(s.at + 10, s.at + s.len), mode));
+      if (k === "iptc" && blankPhotoshopPlaces(out.subarray(s.at + 4, s.at + s.len))) removed.add("iptc");
+    }
+    // XMP that gives something away goes entirely (it cannot be edited in place reliably).
+    const xmp = segments(out)
+      .list.filter((s) => kindOf(out, s) === "xmp")
+      .map((s) => latin1.decode(out.subarray(s.at + 4, s.at + s.len)))
+      .join("");
+    // What is joined after the picture: a second JPEG or a video, with details of their own.
+    const tail = out.subarray(jpegEnd(out));
+    for (const at of embeddedTiffs(tail)) note(scrubTiff(tail.subarray(at), mode));
+    for (const r of locateXmp(tail)) if (isPersonal(latin1.decode(tail.subarray(r.at, r.at + r.len)), mode)) blankRange(tail, r);
+    if (scrubVideo(tail)) removed.add("gps");
+    if (isPersonal(xmp, mode)) {
+      out = setMeta(out, { xmp: null });
+      removed.add("xmp");
+    }
+    return done(out);
   }
-  const textOf = (r: { at: number; len: number }) => latin1.decode(out.subarray(r.at, r.at + r.len));
-  if (format === "jpeg" || format === "png" || format === "webp") {
-    // XMP that gives the place away goes entirely (it cannot be edited in place reliably).
-    const xmp = locateXmp(out).map(textOf).join("");
-    if (xmp && xmpHasGps(xmp)) {
+  if (format === "png" || format === "webp") {
+    const loc = locateExif(out, format);
+    if (loc) note(scrubTiff(out.subarray(loc.at, loc.at + loc.len), mode));
+    const xmp = locateXmp(out)
+      .map((r) => latin1.decode(out.subarray(r.at, r.at + r.len)))
+      .join("");
+    // A compressed packet cannot be looked into here: it goes too.
+    const packed = format === "png" && pngChunks(out).some((c) => isPngXmp(out, c) && out[c.at + 8 + "XML:com.adobe.xmp\0".length] === 1);
+    if (packed || isPersonal(xmp, mode)) {
       out = setMeta(out, { xmp: null });
       removed.add("xmp");
     }
@@ -464,16 +662,52 @@ export function strip(b: Uint8Array, mode: StripMode, orientation = 1): StripRes
         new DataView(out.buffer, out.byteOffset).setUint32(c.at + 8 + c.len, crc32(out.subarray(c.at + 4, c.at + 8 + c.len)));
       }
     }
-  } else {
-    for (const r of locateXmp(out)) {
-      if (mode === "all" || xmpHasGps(textOf(r))) {
-        blankRange(out, r);
-        removed.add("xmp");
-      }
+    return done(out);
+  }
+
+  // HEIC, AVIF, JPEG XL, TIFF and RAW.
+  const standalone = (format === "tiff" || format === "raw") && tiffOrder(out) !== null;
+  if (standalone) note(scrubTiff(out, mode, true));
+  for (const at of embeddedTiffs(out, standalone ? 8 : 0)) {
+    const box = boxBefore(out, at);
+    const view = out.subarray(at);
+    if (box === "CMT3") {
+      if (mode !== "gps") kept.add("maker-note");
+    } else if (box === "CMT4") note(scrubTiff(view, mode, false, "gps"));
+    else if (box === "CMT2") note(scrubTiff(view, mode, false, "exif"));
+    else if (box === "CMT1") note(scrubTiff(view, mode, false, "raw"));
+    // A maker note kept for the RAW converter can hold a TIFF of its own (Nikon).
+    else if (mode === "gps" || !kept.has("maker-note") || ascii(out, at - 6, "Exif\0\0")) note(scrubTiff(view, mode));
+  }
+  for (const r of locateXmp(out)) {
+    if (mode === "all" || isPersonal(latin1.decode(out.subarray(r.at, r.at + r.len)), mode)) {
+      blankRange(out, r);
+      removed.add("xmp");
     }
   }
-  return { bytes: out, removed: [...removed] };
+  if (format === "jxl") {
+    const hidden = topBoxes(out).filter((x) => {
+      const inner = x.type === "brob" ? latin1.decode(out.subarray(x.data, x.data + 4)) : x.type;
+      // "jbrd" rebuilds the JPEG this file was made from, whatever it carried.
+      if (x.type === "brob" || x.type === "jbrd") return inner === "Exif" || inner === "xml " || inner === "jumb" || inner === "jbrd";
+      return mode === "all" && (inner === "Exif" || inner === "xml " || inner === "jumb");
+    });
+    for (const x of hidden) if (x.type !== "Exif" && x.type !== "xml ") removed.add(x.type === "brob" && ascii(out, x.data, "Exif") ? "exif" : x.type === "brob" && ascii(out, x.data, "xml ") ? "xmp" : "app");
+    out = without(out, hidden);
+  }
+  if (mode === "all" && (format === "heic" || format === "avif")) {
+    // Provenance records and the like: turned into free space, so no offset moves.
+    for (const x of topBoxes(out)) {
+      if (x.type !== "uuid") continue;
+      out.fill(0, x.data, x.end);
+      out.set(enc.encode("free"), x.at + 4);
+      removed.add("app");
+    }
+  }
+  return done(out);
 }
+
+const isPersonal = (xml: string, mode: StripMode) => xmpHasGps(xml) || (mode === "private" && XMP_PRIVATE.test(xml));
 
 // ── Structure and size ───────────────────────────────────────────────────
 
@@ -497,7 +731,9 @@ export function blocks(b: Uint8Array): Block[] {
       const name = s.marker >= 0xe0 && s.marker <= 0xef ? `APP${s.marker - 0xe0}` : s.marker === 0xfe ? "COM" : (JPEG_NAMES[s.marker] ?? `0x${s.marker.toString(16)}`);
       return { kind: k === "image" || k === "jfif" || k === "adobe" ? "image" : k === "other-app" ? "other" : k, name, size: s.len };
     });
-    out.push({ kind: "image", name: "SOS", size: b.length - scanAt });
+    const end = jpegEnd(b);
+    out.push({ kind: "image", name: "SOS", size: end - scanAt });
+    if (end < b.length) out.push({ kind: "other", name: "after the picture", size: b.length - end });
     return out;
   }
   if (format === "png") {

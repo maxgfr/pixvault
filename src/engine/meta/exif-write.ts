@@ -40,6 +40,7 @@ export const TAG = {
   FocalLength: 0x920a,
   MakerNote: 0x927c,
   UserComment: 0x9286,
+  ColorSpace: 0xa001,
   PixelXDimension: 0xa002,
   PixelYDimension: 0xa003,
   ImageUniqueID: 0xa420,
@@ -56,6 +57,9 @@ export const TAG = {
   IPTC: 0x83bb,
   Photoshop: 0x8649,
 } as const;
+
+/** Tags of IFD0 that describe the old file's pixels, not the photo. */
+export const LAYOUT: number[] = [0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x0111, 0x0115, 0x0116, 0x0117, 0x011c, 0x0211, TAG.Orientation, 0x0213, 0x014a, TAG.XMP, TAG.IPTC, TAG.Photoshop, 0xc612, 0xc614];
 
 export interface Entry {
   tag: number;
@@ -87,11 +91,31 @@ export function reader(b: Uint8Array, le: boolean) {
   };
 }
 
+/** TIFF's own number (42), and what Panasonic (RW2) and Olympus (ORF) write in its place. */
+const TIFF_MAGIC = new Set([0x2a, 0x55, 0x4f52, 0x5352]);
+
 /** Byte order of a TIFF header at the start of `b`, or null when it is not one. */
 export function tiffOrder(b: Uint8Array): boolean | null {
-  if (b.length < 8) return null;
-  if (b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a && b[3] === 0) return true;
-  if (b[0] === 0x4d && b[1] === 0x4d && b[2] === 0 && b[3] === 0x2a) return false;
+  if (b.length < 8 || b[0] !== b[1] || (b[0] !== 0x49 && b[0] !== 0x4d)) return null;
+  const le = b[0] === 0x49;
+  return TIFF_MAGIC.has(reader(b, le).u16(2)) ? le : null;
+}
+
+/** The EXIF orientation (1–8) a TIFF payload states, or null when it says nothing. */
+export function tiffOrientation(t: Uint8Array): number | null {
+  const le = tiffOrder(t);
+  if (le === null) return null;
+  const { u16, u32 } = reader(t, le);
+  const ifd = u32(4);
+  if (ifd + 2 > t.length) return null;
+  const n = u16(ifd);
+  for (let i = 0; i < n; i++) {
+    const e = ifd + 2 + i * 12;
+    if (e + 12 > t.length) break;
+    if (u16(e) !== TAG.Orientation) continue;
+    const v = u16(e + 8);
+    return v >= 1 && v <= 8 ? v : null;
+  }
   return null;
 }
 
@@ -372,6 +396,20 @@ export function buildExif(meta: PhotoMeta): Uint8Array {
 }
 
 const xmlEscape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/**
+ * A description and keywords put into a photo's own XMP, in place of the ones
+ * it has: its rating, credits and edit history stay. A fresh packet when the
+ * existing one cannot be followed.
+ */
+export function describeXmp(existing: string, m: { description?: string; keywords?: string[] }): string {
+  const fresh = buildXmp(m);
+  const block = /<rdf:Description[\s\S]*<\/rdf:Description>/.exec(fresh)![0];
+  const end = existing.lastIndexOf("</rdf:RDF>");
+  if (end < 0) return fresh;
+  const rest = existing.slice(0, end).replace(/<dc:(description|subject)\b[^>]*>[\s\S]*?<\/dc:\1>/g, "").replace(/<dc:(?:description|subject)\b[^>]*\/>/g, "");
+  return rest + block + existing.slice(end);
+}
 
 /** A minimal XMP packet: description (alt text), title, keywords, creator, rights. */
 export function buildXmp(m: { description?: string; title?: string; keywords?: string[]; creator?: string; rights?: string }): string {

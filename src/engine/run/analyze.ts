@@ -6,6 +6,7 @@ import { groupSimilar, photoHash } from "../analyze/hash.ts";
 import { decode } from "../codecs.ts";
 import { DecodeError } from "../errors.ts";
 import { FORMATS, sniff } from "../formats.ts";
+import { strip } from "../meta/containers.ts";
 import { fitSize, resize } from "../resize.ts";
 import { num, type RunFn, type StepFn } from "./types.ts";
 
@@ -83,8 +84,10 @@ const base64Run: RunFn = async (inputs) => {
     const format = sniff(input.bytes, input.name);
     if (!format) throw new DecodeError("this is not an image format pixvault reads", "unsupported");
     const mime = FORMATS[format].mime;
-    const b64 = base64(input.bytes);
-    return { name: input.name, mime, bytes: input.bytes.length, base64Length: b64.length, dataUri: `data:${mime};base64,${b64}`, large: input.bytes.length > 1024 * 1024 };
+    // This goes into a web page or an e-mail: never with the place it was taken.
+    const bytes = strip(input.bytes, "gps").bytes;
+    const b64 = base64(bytes);
+    return { name: input.name, mime, bytes: bytes.length, base64Length: b64.length, dataUri: `data:${mime};base64,${b64}`, large: bytes.length > 1024 * 1024 };
   });
   return { files: [], report };
 };

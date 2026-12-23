@@ -3,6 +3,7 @@ import { decode, encode } from "../codecs.ts";
 import { sample } from "../test/setup.ts";
 import { carryMeta } from "./carry.ts";
 import { PHONE, photo } from "./fixtures.ts";
+import { exifTiff } from "./jpeg.ts";
 import { readMeta } from "./read.ts";
 
 test("re-encoded photos keep their details, upright and without location by default", async () => {
@@ -38,4 +39,18 @@ test("details parsed from a container without reusable EXIF are rebuilt", async 
   expect(m.gps).toBeUndefined();
   // Nothing to write: nothing added.
   expect(await carryMeta(out, "jpeg", new Uint8Array(16), "tiff", { width: 4, height: 4 }, "keep")).toBe(out);
+});
+
+test("a photo that was Adobe RGB is not marked as such once its pixels are sRGB", async () => {
+  const { bytes, parseTiff, put, serializeTiff, short, TAG, ASCII } = await import("./exif-write.ts");
+  const { exifDoc, setMeta } = await import("./containers.ts");
+  const src = await photo("jpeg");
+  const doc = parseTiff(exifTiff(src)!)!;
+  put(doc.exif, short(TAG.ColorSpace, 65535, doc.le));
+  doc.interop = [bytes(1, [...new TextEncoder().encode("R03\0")], ASCII)];
+  const marked = setMeta(src, { exif: serializeTiff(doc) });
+  const out = await carryMeta(await encode(sample(), "jpeg"), "jpeg", marked, "jpeg", await readMeta(marked), "keep");
+  const after = exifDoc(out)!;
+  expect(after.interop).toEqual([]);
+  expect([...after.exif.find((e) => e.tag === TAG.ColorSpace)!.value]).toEqual(doc.le ? [1, 0] : [0, 1]);
 });

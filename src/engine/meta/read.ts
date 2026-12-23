@@ -4,9 +4,10 @@
 
 import exifr from "exifr";
 import type { L } from "../../tools/types.ts";
+import { isAnimated } from "../animated.ts";
 import { type Format, sniff } from "../formats.ts";
-import { type Block, blocks, dimensions, hasIcc, locateExif, locateXmp, xmpHasGps } from "./containers.ts";
-import { isoDate } from "./exif-write.ts";
+import { type Block, blocks, dimensions, exifDoc, hasIcc, locateExif, locateXmp, MAX_JPEG_EXIF, xmpHasGps } from "./containers.ts";
+import { drop, isoDate, LAYOUT, serializeTiff, TAG } from "./exif-write.ts";
 import { appSegment } from "./jpeg.ts";
 import type { PhotoMeta } from "./types.ts";
 
@@ -16,11 +17,30 @@ type Raw = Record<string, any>;
 const enc = new TextEncoder();
 const EXIFR_NATIVE = new Set<Format>(["jpeg", "png", "heic", "avif", "tiff"]);
 
+/** The EXIF of a file, small enough for a JPEG segment: rewritten without its bulk when it runs with the rest of the file. */
+function compactExif(b: Uint8Array, format: Format | null): Uint8Array | null {
+  const at = locateExif(b, format);
+  if (!at) return null;
+  // A CR3 keeps its directories apart: they are always put back together.
+  if (at.len <= MAX_JPEG_EXIF && format !== "raw") return b.subarray(at.at, at.at + at.len);
+  const doc = exifDoc(b, format);
+  if (!doc) return null;
+  if (at.at === 0) doc.ifd0 = drop(doc.ifd0, ...LAYOUT.filter((t) => t !== TAG.Orientation));
+  doc.exif = drop(doc.exif, TAG.MakerNote);
+  let out = serializeTiff(doc);
+  if (out.length > MAX_JPEG_EXIF) {
+    doc.thumbnail = undefined;
+    for (const k of ["ifd0", "exif", "gps", "interop"] as const) doc[k] = doc[k].filter((e) => e.value.length <= 2048);
+    out = serializeTiff(doc);
+  }
+  return out.length <= MAX_JPEG_EXIF ? out : null;
+}
+
 /** A JPEG holding only the EXIF and XMP blocks found in another container. */
 function wrapAsJpeg(b: Uint8Array, format: Format | null): Uint8Array | null {
   const parts: Uint8Array[] = [new Uint8Array([0xff, 0xd8])];
-  const exif = locateExif(b, format);
-  if (exif && exif.len <= 65527) parts.push(appSegment(0xe1, new Uint8Array([...enc.encode("Exif\0\0"), ...b.subarray(exif.at, exif.at + exif.len)])));
+  const exif = compactExif(b, format);
+  if (exif) parts.push(appSegment(0xe1, new Uint8Array([...enc.encode("Exif\0\0"), ...exif])));
   for (const x of locateXmp(b)) {
     if (x.len <= 65000) parts.push(appSegment(0xe1, new Uint8Array([...enc.encode("http://ns.adobe.com/xap/1.0/\0"), ...b.subarray(x.at, x.at + x.len)])));
   }
@@ -147,6 +167,8 @@ export interface InspectReport {
   width?: number;
   height?: number;
   icc: boolean;
+  /** The file moves (GIF, WebP or PNG with several frames). */
+  animated: boolean;
   /** The normalised details (same as the other tools see). */
   meta: PhotoMeta;
   groups: InspectGroup[];
@@ -315,6 +337,7 @@ export async function inspect(bytes: Uint8Array, name: string): Promise<InspectR
     width: meta.width,
     height: meta.height,
     icc: hasIcc(bytes),
+    animated: isAnimated(bytes, format),
     meta,
     groups: ORDER.map((id) => ({ id, entries: groups.get(id)! })).filter((g) => g.entries.length),
     gps: meta.gps,

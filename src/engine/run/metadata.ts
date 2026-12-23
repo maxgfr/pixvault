@@ -4,8 +4,8 @@
 
 import { DecodeError } from "../errors.ts";
 import { FORMATS, sniff } from "../formats.ts";
-import { dimensions, locateExif, REWRITABLE, setMeta, strip, type StripMode } from "../meta/containers.ts";
-import { applyMeta, ascii, emptyDoc, exifDate, find, isoDate, parseTiff, put, readAscii, serializeTiff, TAG, type TiffDoc } from "../meta/exif-write.ts";
+import { dimensions, exifDoc, MAX_JPEG_EXIF, REWRITABLE, setMeta, strip, type StripMode } from "../meta/containers.ts";
+import { applyMeta, ascii, emptyDoc, exifDate, find, isoDate, put, readAscii, serializeTiff, TAG, type TiffDoc } from "../meta/exif-write.ts";
 import { inspect, readMeta } from "../meta/read.ts";
 import { cameraName } from "../meta/types.ts";
 import { num, type Output, type RunFn, type StepFn, str } from "./types.ts";
@@ -20,8 +20,10 @@ const mimeOf = (b: Uint8Array, name: string) => {
 export interface StripReport {
   before: number;
   after: number;
-  /** What was removed: "gps", "serial", "owner", "maker-note", "exif", "xmp", "iptc", "comment", "thumbnail", "details", "app", "text", "time". */
+  /** What was removed: "gps", "serial", "owner", "maker-note", "exif", "xmp", "iptc", "comment", "thumbnail", "details", "app", "text", "time", "trailer". */
   removed: string[];
+  /** What a RAW file cannot be developed without, so it stayed: "maker-note", "model". */
+  kept: string[];
 }
 
 export interface EditReport {
@@ -120,8 +122,10 @@ export const runs: Record<string, RunFn> = {
       ctx.progress(i, inputs.length, input.name);
       const orientation = mode === "all" ? ((await readMeta(input.bytes)).orientation ?? 1) : 1;
       const r = strip(input.bytes, mode, orientation);
+      // Read the result back with the reader, which knows nothing of how it was cleaned: never hand over a file that still says where it was taken.
+      if ((await readMeta(r.bytes)).gps) throw new DecodeError("the location could not be removed from this file: convert it to JPEG instead", "still-located");
       files.push({ name: input.name, bytes: r.bytes, mime: mimeOf(r.bytes, input.name) });
-      reports.push({ before: input.bytes.length, after: r.bytes.length, removed: r.removed });
+      reports.push({ before: input.bytes.length, after: r.bytes.length, removed: r.removed, kept: r.kept });
     }
     return { files, report: reports.length === 1 ? reports[0] : reports };
   },
@@ -135,11 +139,16 @@ export const runs: Record<string, RunFn> = {
       if (!format || !REWRITABLE.has(format)) {
         throw new DecodeError(`dates and credits can be changed in JPEG, PNG and WebP files; convert this ${format ? FORMATS[format].label : ""} photo first`.replace("  ", " "), "unsupported");
       }
-      const loc = locateExif(input.bytes, format);
-      const doc = (loc && parseTiff(input.bytes.subarray(loc.at, loc.at + loc.len))) || emptyDoc(true);
+      const doc = exifDoc(input.bytes, format) ?? emptyDoc(true);
       const changed: string[] = [];
       const taken = editDoc(doc, o, changed);
-      const bytes = changed.length ? setMeta(input.bytes, { exif: serializeTiff(doc) }) : input.bytes;
+      let exif = serializeTiff(doc);
+      if (format === "jpeg" && exif.length > MAX_JPEG_EXIF) {
+        // The thumbnail makes room: viewers draw one themselves.
+        doc.thumbnail = undefined;
+        exif = serializeTiff(doc);
+      }
+      const bytes = changed.length ? setMeta(input.bytes, { exif }) : input.bytes;
       files.push({ name: input.name, bytes, mime: FORMATS[format].mime });
       reports.push({ taken, changed });
     }

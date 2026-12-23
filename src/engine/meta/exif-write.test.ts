@@ -73,3 +73,15 @@ test("rationals are exact for shutter speeds and decimals", () => {
 test("not a TIFF is null", () => {
   expect(parseTiff(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]))).toBeNull();
 });
+
+test("a new description leaves the rest of the XMP in place", async () => {
+  const { buildXmp, describeXmp } = await import("./exif-write.ts");
+  const own = buildXmp({ description: "Old", keywords: ["old"], rights: "© Ana" }).replace("</rdf:Description>", "<xmp:Rating>5</xmp:Rating></rdf:Description>");
+  const out = describeXmp(own, { description: "A harbour", keywords: ["sea"] });
+  expect(out).toContain("<xmp:Rating>5</xmp:Rating>");
+  expect(out).toContain("© Ana");
+  expect(out).toContain("A harbour");
+  expect(out).not.toContain("Old");
+  expect(out).not.toContain(">old<");
+  expect(describeXmp("", { description: "x" })).toBe(buildXmp({ description: "x" }));
+});

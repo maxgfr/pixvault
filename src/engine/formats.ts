@@ -49,7 +49,12 @@ export function sniff(b: Uint8Array, name = ""): Format | null {
   if (has(b, 4, "ftyp")) {
     const brand = String.fromCharCode(...b.subarray(8, 12));
     if (/^avi[fs]$/.test(brand)) return "avif";
-    if (/^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(brand)) return "heic";
+    if (/^(mif1|msf1)$/.test(brand)) {
+      // A generic HEIF brand: the compatible brands say which codec is inside.
+      const size = Math.min(b.length, (b[2]! << 8) | b[3]!);
+      return /avi[fs]/.test(String.fromCharCode(...b.subarray(16, size))) ? "avif" : "heic";
+    }
+    if (/^(heic|heix|hevc|hevx|heim|heis)$/.test(brand)) return "heic";
     if (brand === "crx ") return "raw";
   }
   if (has(b, 0, "II*\0") || has(b, 0, "MM\0*")) return RAW_EXT.test(ext) ? "raw" : "tiff";

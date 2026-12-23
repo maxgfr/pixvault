@@ -54,3 +54,13 @@ test("base64 data URI", async () => {
   expect(Buffer.from(rep.dataUri.split(",")[1]!, "base64")).toEqual(Buffer.from(bytes));
   expect(rep.large).toBe(false);
 });
+
+test("a data URI, made to be pasted in a page, does not carry the location", async () => {
+  const { photo } = await import("../meta/fixtures.ts");
+  const { readMeta } = await import("../meta/read.ts");
+  const r = await runs.base64!([{ name: "a.jpg", bytes: await photo("jpeg") }], {}, { progress() {}, check() {} });
+  const [{ dataUri }] = r.report as { dataUri: string }[] as [{ dataUri: string }];
+  const m = await readMeta(Uint8Array.from(atob(dataUri.split(",")[1]!), (c) => c.charCodeAt(0)));
+  expect(m.model).toBe("iPhone 15 Pro");
+  expect(m.gps).toBeUndefined();
+});
