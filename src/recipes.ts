@@ -67,29 +67,31 @@ function read(): { recipes: Recipe[]; others: unknown[]; unreadable: string | nu
   return { recipes: [], others: [], unreadable: text };
 }
 
-/** Saved while the storage refused to write: only this page has them. */
-let kept: Recipe[] = [];
+type Change = (saved: Recipe[]) => Recipe[];
+/** Changes made while the storage refused to write. They are kept as changes, not as a copy of the list: another tab may delete a recipe meanwhile. */
+let pending: Change[] = [];
+const withPending = (stored: Recipe[]) => pending.reduce((list, change) => change(list), stored);
 
 export function savedRecipes(): Recipe[] {
-  let recipes: Recipe[] = [];
+  let stored: Recipe[] = [];
   try {
-    recipes = read().recipes;
+    stored = read().recipes;
   } catch {}
-  return [...recipes, ...kept.filter((r) => !recipes.some((x) => x.name === r.name))];
+  return withPending(stored);
 }
 
 /** Change the saved recipes, starting from what is stored now: another tab may have saved or deleted one. False when nothing could be written. */
-export function changeRecipes(change: (saved: Recipe[]) => Recipe[]): { recipes: Recipe[]; stored: boolean } {
-  const recipes = change(savedRecipes());
+export function changeRecipes(change: Change): { recipes: Recipe[]; stored: boolean } {
+  pending.push(change);
+  const recipes = savedRecipes();
   try {
     const { others, unreadable } = read();
     // Whatever was there and is not a list gets a place of its own before it is replaced.
     if (unreadable) localStorage.setItem(`${KEY}-unreadable`, unreadable);
     localStorage.setItem(KEY, JSON.stringify([...recipes.map(plain), ...others]));
-    kept = [];
+    pending = [];
     return { recipes, stored: true };
   } catch {
-    kept = recipes;
     return { recipes, stored: false };
   }
 }

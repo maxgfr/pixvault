@@ -77,3 +77,18 @@ test("a recipe deleted in another tab stays deleted", () => {
   store["pixvault-recipes"] = "[]";
   expect(changeRecipes((s) => [...s, other]).recipes).toEqual([other]);
 });
+
+test("a recipe deleted in another tab does not come back with those the storage refused", () => {
+  const [trip, other, last] = ["Trip", "Other", "Last"].map((name) => ({ ...mine, name })) as [Recipe, Recipe, Recipe];
+  store["pixvault-recipes"] = JSON.stringify([trip]);
+  const set = localStorage.setItem;
+  localStorage.setItem = () => {
+    throw new DOMException("Full", "QuotaExceededError");
+  };
+  expect(changeRecipes((s) => [...s, other])).toEqual({ recipes: [trip, other], stored: false });
+  store["pixvault-recipes"] = "[]";
+  expect(savedRecipes()).toEqual([other]);
+  localStorage.setItem = set;
+  expect(changeRecipes((s) => [...s, last])).toEqual({ recipes: [other, last], stored: true });
+  expect(JSON.parse(store["pixvault-recipes"]!)).toEqual([other, last]);
+});
