@@ -3,11 +3,12 @@
 // chunks are rebuilt; anywhere else (HEIC, AVIF, TIFF, RAW) EXIF is
 // scrubbed in place, byte for byte, so every offset in the file stays valid.
 
+import { unzlibSync } from "fflate";
 import { type Format, sniff } from "../formats.ts";
 import { DecodeError } from "../errors.ts";
 import { parseTiff, reader, TAG, type TiffDoc, tiffOrder, TYPE_SIZE } from "./exif-write.ts";
 import { blankIptcPlaces, blankPhotoshopPlaces } from "./iptc.ts";
-import { appSegment, isJpeg, jpegEnd, kindOf, rebuild, segments } from "./jpeg.ts";
+import { allSegments, appSegment, bareSegment, isJpeg, jpegEnd, kindOf, rebuild, segments } from "./jpeg.ts";
 
 const enc = new TextEncoder();
 const latin1 = new TextDecoder("latin1");
@@ -78,6 +79,30 @@ const pngText = (b: Uint8Array, c: Chunk) => latin1.decode(b.subarray(c.at + 8, 
 const isPngXmp = (b: Uint8Array, c: Chunk) => c.type === "iTXt" && pngText(b, c).startsWith("XML:com.adobe.xmp\0");
 const isPngRawExif = (b: Uint8Array, c: Chunk) => (c.type === "tEXt" || c.type === "zTXt" || c.type === "iTXt") && /^Raw profile type (exif|APP1|xmp|iptc)\0/i.test(pngText(b, c));
 
+const isPngText = (c: Chunk) => c.type === "tEXt" || c.type === "zTXt" || c.type === "iTXt";
+/** A PNG text chunk's name and content; null when it is compressed and cannot be opened. */
+function readPngText(b: Uint8Array, c: Chunk): { name: string; content: string } | null {
+  const data = b.subarray(c.at + 8, c.at + 8 + c.len);
+  const nul = data.indexOf(0);
+  if (nul < 0) return { name: "", content: latin1.decode(data) };
+  const name = latin1.decode(data.subarray(0, nul));
+  let from = nul + 1;
+  let packed = c.type === "zTXt";
+  if (packed) from++;
+  else if (c.type === "iTXt") {
+    packed = data[from] === 1;
+    // The compression flag and method, the language, the translated name.
+    from = data.indexOf(0, data.indexOf(0, from + 2) + 1) + 1;
+  }
+  const content = data.subarray(from);
+  if (!packed) return { name, content: (c.type === "iTXt" ? new TextDecoder() : latin1).decode(content) };
+  try {
+    return { name, content: new TextDecoder().decode(unzlibSync(content)) };
+  } catch {
+    return null;
+  }
+}
+
 /** Rebuild a PNG keeping the chunks `keep` accepts, inserting `add` right after IHDR. */
 function pngRebuild(b: Uint8Array, keep: (c: Chunk) => boolean, add: Uint8Array[] = []): Uint8Array {
   const parts: Uint8Array[] = [b.subarray(0, 8)];
@@ -100,10 +125,10 @@ const pngXmpChunk = (xml: string) => pngChunk("iTXt", concat([enc.encode("XML:co
 
 // ── WebP ─────────────────────────────────────────────────────────────────
 
-export function webpChunks(b: Uint8Array): Chunk[] {
+export function webpChunks(b: Uint8Array, from = 12): Chunk[] {
   const out: Chunk[] = [];
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  let p = 12;
+  let p = from;
   while (p + 8 <= b.length) {
     const len = v.getUint32(p + 4, true);
     if (p + 8 + len > b.length) break;
@@ -111,6 +136,16 @@ export function webpChunks(b: Uint8Array): Chunk[] {
     p += 8 + len + (len & 1);
   }
   return out;
+}
+
+/** The chunks inside one frame of an animation, which starts with 16 bytes of its own. */
+const frameChunks = (b: Uint8Array, c: Chunk): Chunk[] => webpChunks(b.subarray(c.at + 8, c.at + 8 + c.len), 16);
+
+/** A frame with only what draws it: a frame may carry chunks of any other kind. */
+function bareFrame(b: Uint8Array, c: Chunk): Uint8Array {
+  const d = b.subarray(c.at + 8, c.at + 8 + c.len);
+  const drawn = frameChunks(b, c).filter((x) => WEBP_IMAGE.has(x.type));
+  return webpChunk("ANMF", concat([d.subarray(0, 16), ...drawn.map((x) => d.subarray(x.at, x.at + 8 + x.len + (x.len & 1)))]));
 }
 
 function webpChunk(type: string, data: Uint8Array): Uint8Array {
@@ -137,12 +172,12 @@ function webpInfo(b: Uint8Array, chunks: Chunk[]): { w: number; h: number; alpha
   return null;
 }
 
-/** Rebuild a WebP: chunks `keep` accepts, plus EXIF/XMP at the end, with VP8X flags that match. */
-function webpRebuild(b: Uint8Array, keep: (c: Chunk) => boolean, exif?: Uint8Array, xmp?: Uint8Array): Uint8Array {
+/** Rebuild a WebP: chunks `keep` accepts, plus EXIF/XMP at the end, with VP8X flags that match. `bare` also empties the frames of an animation. */
+function webpRebuild(b: Uint8Array, keep: (c: Chunk) => boolean, exif?: Uint8Array, xmp?: Uint8Array, bare = false): Uint8Array {
   const chunks = webpChunks(b);
   const info = webpInfo(b, chunks);
   const kept = chunks.filter((c) => c.type !== "VP8X" && keep(c));
-  const body = kept.map((c) => b.subarray(c.at, c.at + 8 + c.len + (c.len & 1)));
+  const body = kept.map((c) => (bare && c.type === "ANMF" ? bareFrame(b, c) : b.subarray(c.at, c.at + 8 + c.len + (c.len & 1))));
   if (exif) body.push(webpChunk("EXIF", exif));
   if (xmp) body.push(webpChunk("XMP ", xmp));
   const types = new Set(kept.map((c) => c.type));
@@ -318,6 +353,19 @@ export function locateXmp(b: Uint8Array): { at: number; len: number }[] {
 const XMP_GPS = /exif:GPS|GPSLatitude|GPSLongitude|photoshop:(?:City|State|Country)|Iptc4xmpCore:(?:Location|CountryCode)|LocationShown|LocationCreated/i;
 export const xmpHasGps = (xml: string) => XMP_GPS.test(xml);
 const XMP_PRIVATE = /SerialNumber|OwnerName/;
+
+/** A field named after a place: "Location", "exif:GPSLatitude", "City"… */
+const PLACE_NAME = /gps|(?:^|[^a-z])location|latitude|longitude|coordinate|\bgeo(?:tag|loc|\b)|\b(?:place|city|town|country|province|state|region|address|lieu|ville|pays)\b/i;
+/** "Location: Paris", "city=Lyon", '"region": "PACA"' inside a comment. */
+const PLACE_SAID = /(?:^|[^a-z])(?:location|gps\w*|geo\w*|latitude|longitude|coordinates?|place|city|town|country|province|state|region|address|lieu|ville|pays)["']?\s*[:=]/i;
+/** A position written out: 43.2965, 5.3698; 43°17'47"N; 43.2965 N. */
+const POSITION = /[+-]?\d{1,3}\.\d{4,}\s*°?\s*[NS]?\s*[,;/ ]\s*[+-]?\d{1,3}\.\d{4,}|\d{1,3}\s*°\s*\d{1,2}|\d{1,3}\.\d{3,}\s*°?\s*[NSEW]\b|[+-]\d{2}\.\d{2,}[+-]\d{3}\.\d{2,}/;
+const PRIVATE_NAME = /serial|owner/i;
+/** Whether a comment, or a named text, gives away a place (or, in private mode, whose camera it was). */
+const textIsPersonal = (name: string, content: string, mode: StripMode) =>
+  PLACE_NAME.test(name) || PLACE_SAID.test(content) || POSITION.test(content) || isPersonal(content, mode) || (mode === "private" && (PRIVATE_NAME.test(name) || PRIVATE_NAME.test(content)));
+/** What programs write by themselves: nothing to read there. */
+const MACHINE_TEXT = /^(?:Software|Creation Time|date:.*|png:.*|XML:com\.adobe\.xmp)$/i;
 
 // ── In-place EXIF scrubbing ──────────────────────────────────────────────
 
@@ -507,7 +555,7 @@ export type StripMode = "all" | "gps" | "private";
 export interface StripResult {
   bytes: Uint8Array;
   removed: string[];
-  /** Details left in place because the file is useless without them (RAW). */
+  /** Details left in place because the file is useless without them (RAW), or "text": comments no rule can judge. */
   kept: string[];
 }
 
@@ -590,28 +638,37 @@ export function strip(b: Uint8Array, mode: StripMode, orientation = 1): StripRes
   const upright = orientation !== 1 ? orientationOnly(orientation) : undefined;
 
   if (mode === "all" && format === "jpeg") {
-    const { list } = segments(b);
-    for (const s of list) {
+    for (const s of allSegments(b)) {
       const k = kindOf(b, s);
+      if (k === "jfif" && bareSegment(b, s).length < s.len) removed.add("thumbnail");
       if (k === "exif" || k === "xmp" || k === "iptc" || k === "comment" || k === "other-app" || k === "mpf") removed.add(k === "other-app" || k === "mpf" ? "app" : k);
     }
     const end = jpegEnd(b);
     if (b.subarray(end).some((x) => x !== 0)) removed.add("trailer");
     const keep = (k: string) => k === "jfif" || k === "icc" || k === "adobe" || k === "image";
-    return done(rebuild(b, (k) => keep(k), upright ? [appSegment(0xe1, concat([EXIF_HEADER, upright]))] : [], end));
+    return done(rebuild(b, (k) => keep(k), upright ? [appSegment(0xe1, concat([EXIF_HEADER, upright]))] : [], end, true));
   }
   if (mode === "all" && format === "png") {
     for (const c of pngChunks(b)) {
-      if (!PNG_IMAGE.has(c.type)) removed.add(c.type === "eXIf" ? "exif" : isPngXmp(b, c) ? "xmp" : c.type === "tIME" ? "time" : c.type === "tEXt" || c.type === "zTXt" || c.type === "iTXt" ? "text" : "app");
+      if (!PNG_IMAGE.has(c.type)) removed.add(c.type === "eXIf" ? "exif" : isPngXmp(b, c) ? "xmp" : c.type === "tIME" ? "time" : isPngText(c) ? "text" : "app");
     }
     return done(pngRebuild(b, (c) => PNG_IMAGE.has(c.type), upright ? [pngChunk("eXIf", upright)] : []));
   }
   if (mode === "all" && format === "webp") {
-    for (const c of webpChunks(b)) if (!WEBP_IMAGE.has(c.type)) removed.add(c.type === "EXIF" ? "exif" : c.type === "XMP " ? "xmp" : "app");
-    return done(webpRebuild(b, (c) => WEBP_IMAGE.has(c.type), upright));
+    for (const c of webpChunks(b)) {
+      if (!WEBP_IMAGE.has(c.type)) removed.add(c.type === "EXIF" ? "exif" : c.type === "XMP " ? "xmp" : "app");
+      if (c.type === "ANMF" && frameChunks(b, c).some((x) => !WEBP_IMAGE.has(x.type))) removed.add("app");
+    }
+    return done(webpRebuild(b, (c) => WEBP_IMAGE.has(c.type), upright, undefined, true));
   }
   if (format === "gif") {
-    const extras = (gifExtras(b) ?? []).filter((x) => mode === "all" || (x.kind === "xmp" && isPersonal(latin1.decode(b.subarray(x.at, x.end)), mode)));
+    const extras = (gifExtras(b) ?? []).filter((x) => {
+      if (mode === "all") return true;
+      const found = latin1.decode(b.subarray(x.at, x.end));
+      const personal = x.kind === "xmp" ? isPersonal(found, mode) : textIsPersonal("", found, mode);
+      if (!personal && x.kind === "comment") kept.add("text");
+      return personal;
+    });
     for (const x of extras) removed.add(x.kind);
     return done(without(b, extras));
   }
@@ -619,14 +676,19 @@ export function strip(b: Uint8Array, mode: StripMode, orientation = 1): StripRes
   // Everything else is scrubbed in place on a copy.
   let out: Uint8Array = b.slice();
   if (format === "jpeg") {
-    for (const s of segments(out).list) {
+    const gone = new Set<number>();
+    for (const s of allSegments(out)) {
       const k = kindOf(out, s);
+      if (k === "comment") {
+        if (textIsPersonal("", latin1.decode(out.subarray(s.at + 4, s.at + s.len)), mode)) gone.add(s.at);
+        else kept.add("text");
+      }
       if (k === "exif") note(scrubTiff(out.subarray(s.at + 10, s.at + s.len), mode));
       if (k === "iptc" && blankPhotoshopPlaces(out.subarray(s.at + 4, s.at + s.len))) removed.add("iptc");
     }
     // XMP that gives something away goes entirely (it cannot be edited in place reliably).
-    const xmp = segments(out)
-      .list.filter((s) => kindOf(out, s) === "xmp")
+    const xmp = allSegments(out)
+      .filter((s) => kindOf(out, s) === "xmp")
       .map((s) => latin1.decode(out.subarray(s.at + 4, s.at + s.len)))
       .join("");
     // What is joined after the picture: a second JPEG or a video, with details of their own.
@@ -634,6 +696,10 @@ export function strip(b: Uint8Array, mode: StripMode, orientation = 1): StripRes
     for (const at of embeddedTiffs(tail)) note(scrubTiff(tail.subarray(at), mode));
     for (const r of locateXmp(tail)) if (isPersonal(latin1.decode(tail.subarray(r.at, r.at + r.len)), mode)) blankRange(tail, r);
     if (scrubVideo(tail)) removed.add("gps");
+    if (gone.size) {
+      out = rebuild(out, (_, s) => !gone.has(s.at));
+      removed.add("comment");
+    }
     if (isPersonal(xmp, mode)) {
       out = setMeta(out, { xmp: null });
       removed.add("xmp");
@@ -641,11 +707,27 @@ export function strip(b: Uint8Array, mode: StripMode, orientation = 1): StripRes
     return done(out);
   }
   if (format === "png" || format === "webp") {
-    const loc = locateExif(out, format);
-    if (loc) note(scrubTiff(out.subarray(loc.at, loc.at + loc.len), mode));
-    const xmp = locateXmp(out)
-      .map((r) => latin1.decode(out.subarray(r.at, r.at + r.len)))
+    const chunks = format === "png" ? pngChunks(out) : webpChunks(out);
+    const dataOf = (c: Chunk) => out.subarray(c.at + 8, c.at + 8 + c.len);
+    for (const c of chunks) {
+      if (c.type !== "eXIf" && c.type !== "EXIF") continue;
+      const data = dataOf(c);
+      note(scrubTiff(ascii(data, 0, "Exif\0\0") ? data.subarray(6) : data, mode));
+    }
+    const xmp = chunks
+      .filter((c) => c.type === "XMP " || isPngXmp(out, c))
+      .map((c) => latin1.decode(dataOf(c)))
       .join("");
+    if (format === "webp") {
+      // Chunks of a kind WebP does not define, which readers skip: whatever they hold, not a place.
+      const personal = (at: Uint8Array, c: Chunk) => !WEBP_IMAGE.has(c.type) && c.type !== "EXIF" && c.type !== "XMP " && textIsPersonal(c.type, latin1.decode(at.subarray(c.at + 8, c.at + 8 + c.len)), mode);
+      const framed = chunks.some((c) => c.type === "ANMF" && frameChunks(out, c).some((x) => personal(dataOf(c), x)));
+      if (framed || chunks.some((c) => personal(out, c))) {
+        const raw = (type: string) => chunks.filter((c) => c.type === type).map((c) => dataOf(c))[0];
+        out = webpRebuild(out, (c) => c.type !== "EXIF" && c.type !== "XMP " && !personal(out, c), raw("EXIF"), raw("XMP "), framed);
+        removed.add("app");
+      }
+    }
     // A compressed packet cannot be looked into here: it goes too.
     const packed = format === "png" && pngChunks(out).some((c) => isPngXmp(out, c) && out[c.at + 8 + "XML:com.adobe.xmp\0".length] === 1);
     if (packed || isPersonal(xmp, mode)) {
@@ -656,7 +738,16 @@ export function strip(b: Uint8Array, mode: StripMode, orientation = 1): StripRes
       // In-place edits changed eXIf's bytes: fix its CRC. Old "Raw profile" text chunks carry EXIF too.
       const raw = pngChunks(out).filter((c) => isPngRawExif(out, c));
       if (raw.length) removed.add("exif");
-      out = pngRebuild(out, (c) => !isPngRawExif(out, c));
+      // Any other text is judged by its name and by what it says; one that cannot be opened goes.
+      const personal = new Set<number>();
+      for (const c of pngChunks(out)) {
+        if (!isPngText(c) || isPngXmp(out, c) || isPngRawExif(out, c)) continue;
+        const found = readPngText(out, c);
+        if (!found || textIsPersonal(found.name, found.content, mode)) personal.add(c.at);
+        else if (!MACHINE_TEXT.test(found.name)) kept.add("text");
+      }
+      if (personal.size) removed.add("text");
+      out = pngRebuild(out, (c) => !isPngRawExif(out, c) && !personal.has(c.at));
       for (const c of pngChunks(out)) {
         if (c.type !== "eXIf") continue;
         new DataView(out.buffer, out.byteOffset).setUint32(c.at + 8 + c.len, crc32(out.subarray(c.at + 4, c.at + 8 + c.len)));
@@ -732,7 +823,10 @@ export function blocks(b: Uint8Array): Block[] {
       return { kind: k === "image" || k === "jfif" || k === "adobe" ? "image" : k === "other-app" ? "other" : k, name, size: s.len };
     });
     const end = jpegEnd(b);
-    out.push({ kind: "image", name: "SOS", size: end - scanAt });
+    // Details between two scans, or just before the end.
+    const inside = allSegments(b).slice(list.length).filter((s) => kindOf(b, s) !== "image");
+    for (const s of inside) out.push({ kind: kindOf(b, s), name: s.marker === 0xfe ? "COM" : `APP${s.marker - 0xe0}`, size: s.len });
+    out.push({ kind: "image", name: "SOS", size: inside.reduce((n, s) => n - s.len, end - scanAt) });
     if (end < b.length) out.push({ kind: "other", name: "after the picture", size: b.length - end });
     return out;
   }

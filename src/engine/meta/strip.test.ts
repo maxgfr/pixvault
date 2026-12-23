@@ -2,7 +2,7 @@
 // and by looking for the bytes themselves.
 import { expect, test } from "bun:test";
 import exifr from "exifr";
-import { zlibSync } from "fflate";
+import { unzlibSync, zlibSync } from "fflate";
 import { decode, encode } from "../codecs.ts";
 import { runs, type StripReport } from "../run/metadata.ts";
 import type { Ctx } from "../run/types.ts";
@@ -10,7 +10,7 @@ import { diff, sample } from "../test/setup.ts";
 import { pngChunk, setMeta, strip } from "./containers.ts";
 import { ascii, buildExif, bytes, emptyDoc, parseTiff, put, serializeTiff, TAG, type TiffDoc, UNDEFINED } from "./exif-write.ts";
 import { PHONE, photo } from "./fixtures.ts";
-import { appSegment } from "./jpeg.ts";
+import { appSegment, jpegEnd, segments } from "./jpeg.ts";
 import { readMeta } from "./read.ts";
 
 const ctx: Ctx = { progress() {}, check() {} };
@@ -230,4 +230,127 @@ test("jpeg: details too long for the format are refused, never dropped in silenc
   const long = setMeta(await photo("jpeg", {}), { exif: serializeTiff(doc) });
   const edit = runs["edit-meta"]!([{ name: "a.jpg", bytes: long }], { description: "x".repeat(4000) }, ctx);
   await expect(edit).rejects.toThrow("too long");
+});
+
+/** A text chunk of each kind: plain, compressed, international, international and compressed. */
+const pngTexts = (name: string, value: string) => [
+  pngChunk("tEXt", join(name, [0], value)),
+  pngChunk("zTXt", join(name, [0, 0], zlibSync(enc.encode(value)))),
+  pngChunk("iTXt", join(name, [0, 0, 0], "en", [0], name, [0], enc.encode(value))),
+  pngChunk("iTXt", join(name, [0, 1, 0], "en", [0], name, [0], zlibSync(enc.encode(value)))),
+];
+const gunzipped = (b: Uint8Array) => {
+  // Whatever is still packed in there, opened.
+  const out = [text(b)];
+  for (let i = 0; i + 1 < b.length; i++) {
+    if (b[i] !== 0x78 || b[i + 1] !== 0x9c) continue;
+    try {
+      out.push(text(unzlibSync(b.subarray(i))));
+    } catch {}
+  }
+  return out.join("\n");
+};
+
+test("png: a text field that names a place goes with the location, and the others are said to stay", async () => {
+  const png = await photo("png", { ...PHONE, gps: undefined });
+  const iend = png.length - 12;
+  const insert = (chunk: Uint8Array, at: number) => join(png.subarray(0, at), chunk, png.subarray(at));
+  for (const [name, value] of [
+    ["Location", "Paris"],
+    ["exif:GPSLatitude", "48/1"],
+    ["Comment", "Seen at 48.8584, 2.2945"],
+    ["Description", "City: Paris"],
+  ] as const) {
+    // Before the picture, and after it.
+    for (const at of [33, iend]) {
+      for (const [kind, chunk] of pngTexts(name, value).entries()) {
+        for (const mode of ["gps", "private", "all"]) {
+          const r = await run("a.png", insert(chunk, at), mode);
+          const where = `${name}, kind ${kind}, at ${at}, ${mode}`;
+          expect(r.report.removed, where).toContain("text");
+          expect(gunzipped(r.bytes), where).not.toContain(value);
+          expect(diff(await decode(r.bytes), await decode(png)), where).toBe(0);
+        }
+      }
+    }
+  }
+  // One that cannot be opened cannot be trusted.
+  expect((await run("a.png", insert(pngChunk("zTXt", join("Notes", [0, 0], "not zlib")), 33), "gps")).report.removed).toContain("text");
+  // No place in it as far as can be told: it stays, and the report says so.
+  const other = await run("a.png", insert(pngTexts("Comment", "For Ana")[0]!, 33), "gps");
+  expect(text(other.bytes)).toContain("For Ana");
+  expect(other.report).toMatchObject({ removed: [], kept: ["text"] });
+  // What a program writes by itself is not worth a word.
+  expect((await run("a.png", insert(pngTexts("Software", "GIMP")[0]!, 33), "gps")).report.kept).toEqual([]);
+});
+
+const comment = (s: string) => appSegment(0xfe, enc.encode(s));
+
+/** A JPEG of two scans, as a progressive one, with `extra` before the first, between both and before the end. */
+async function commented(extra: Uint8Array) {
+  const b = await encode(sample(64, 48), "jpeg");
+  const cuts = [segments(b).scanAt];
+  for (let p = cuts[0]! + 2; p + 1 < b.length; p++) if (b[p] === 0xff && b[p + 1] === 0xda) cuts.push(p);
+  cuts.push(jpegEnd(b) - 2);
+  const places = [2, ...cuts];
+  const marked = join(...places.flatMap((at, i) => [b.subarray(i ? places[i - 1] : 0, at), extra]), b.subarray(places.at(-1)));
+  return { b, marked, places: places.length };
+}
+
+test("jpeg: 'everything' finds a comment or an EXIF block wherever it stands", async () => {
+  for (const extra of [comment("Location: Paris"), appSegment(0xe1, join("Exif\0\0", buildExif(PHONE))), appSegment(0xec, enc.encode("Paris")), join([0xff, 0xf0, 0, 7], "Paris")]) {
+    const { b, marked, places } = await commented(extra);
+    expect(places).toBeGreaterThan(2);
+    const { bytes } = await run("a.jpg", marked, "all");
+    expect(bytes).toEqual((await run("a.jpg", b, "all")).bytes);
+    expect(text(bytes)).not.toContain("Paris");
+    expect(diff(await decode(bytes), await decode(b))).toBe(0);
+  }
+});
+
+test("jpeg: a comment that names a place goes with the location, wherever it stands", async () => {
+  const { b, marked } = await commented(comment("Location: Paris"));
+  const gps = await run("a.jpg", marked, "gps");
+  expect(gps.report.removed).toEqual(["comment"]);
+  expect(gps.bytes).toEqual(b);
+  const exif = await commented(appSegment(0xe1, join("Exif\0\0", buildExif(PHONE))));
+  expect(text((await run("a.jpg", exif.marked, "gps")).bytes)).not.toContain(PLACE);
+  const other = await run("a.jpg", (await commented(comment("For Ana"))).marked, "gps");
+  expect(other.report).toMatchObject({ removed: [], kept: ["text"] });
+});
+
+test("jpeg: the headers that stay hold nothing more than they should", async () => {
+  const b = await encode(sample(64, 48), "jpeg");
+  const rest = b.subarray(2);
+  const jfif = appSegment(0xe0, join("JFIF\0", [1, 1, 0, 0, 1, 0, 1, 1, 1], "RGB", "Paris"));
+  const adobe = appSegment(0xee, join("Adobe", [0, 100, 0, 0, 0, 0, 1], "Paris"));
+  // Its own header, if it has one, comes second here: readers take the first.
+  const { bytes, report } = await run("a.jpg", join(b.subarray(0, 2), jfif, adobe, rest), "all");
+  expect(text(bytes)).not.toContain("Paris");
+  expect(report.removed).toContain("thumbnail");
+  expect(diff(await decode(bytes), await decode(b))).toBe(0);
+});
+
+test("webp: the frames of an animation, unknown chunks and bare XMP hide no place", async () => {
+  const chunk = (type: string, data: Uint8Array) => join(type, [data.length & 255, data.length >> 8, 0, 0], data, data.length & 1 ? [0] : []);
+  const riff = (...chunks: Uint8Array[]) => {
+    const body = join("WEBP", ...chunks);
+    return join("RIFF", [body.length & 255, body.length >> 8, 0, 0], body);
+  };
+  const still = await encode(sample(16, 8), "webp", { lossless: true });
+  const image = still.subarray(12);
+  const note = chunk("NOTE", enc.encode("Location: Paris"));
+  const frame = (...inside: Uint8Array[]) => chunk("ANMF", join([0, 0, 0, 0, 0, 0, 15, 0, 0, 7, 0, 0, 100, 0, 0, 0], ...inside));
+  const head = (flags: number) => chunk("VP8X", Uint8Array.from([flags, 0, 0, 0, 15, 0, 0, 7, 0, 0]));
+  const loop = chunk("ANIM", new Uint8Array(6));
+  const animated = riff(head(0x02), loop, frame(image, note), note);
+  const clean = riff(head(0x02), loop, frame(image));
+  for (const mode of ["gps", "all"]) {
+    const { bytes, report } = await run("a.webp", animated, mode);
+    expect(report.removed, mode).toEqual(["app"]);
+    expect(bytes, mode).toEqual(clean);
+  }
+  // XMP without its usual envelope is XMP all the same.
+  const xmp = chunk("XMP ", enc.encode('<rdf:RDF><rdf:Description exif:GPSLatitude="48,51.5N"/></rdf:RDF>'));
+  expect(text((await run("b.webp", riff(head(0x04), image, xmp), "gps")).bytes)).not.toContain("GPSLatitude");
 });

@@ -22,7 +22,7 @@ export interface StripReport {
   after: number;
   /** What was removed: "gps", "serial", "owner", "maker-note", "exif", "xmp", "iptc", "comment", "thumbnail", "details", "app", "text", "time", "trailer". */
   removed: string[];
-  /** What a RAW file cannot be developed without, so it stayed: "maker-note", "model". */
+  /** What stayed: "maker-note" and "model" (a RAW file cannot be developed without them), "text" (a comment that names no place, as far as can be told). */
   kept: string[];
 }
 

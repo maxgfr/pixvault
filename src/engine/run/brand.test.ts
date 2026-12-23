@@ -23,8 +23,8 @@ test("redact hides drawn areas and does nothing without any", async () => {
 
 /** A logo cut out of its background: black strokes, 4 pixels wide, on nothing. */
 function strokes(): Raster {
-  const r = raster(96, 64);
-  for (let y = 16; y < 48; y++) for (let x = 24; x < 72; x++) if (stroke(x)) r.data[(y * 96 + x) * 4 + 3] = 255;
+  const r = raster(64, 64);
+  for (let y = 16; y < 48; y++) for (let x = 16; x < 48; x++) if (stroke(x)) r.data[(y * 64 + x) * 4 + 3] = 255;
   return r;
 }
 const stroke = (x: number) => x % 8 < 4;
@@ -33,11 +33,11 @@ const stroke = (x: number) => x % 8 < 4;
 function legible(r: Raster): number {
   const sums = [0, 0, 0, 0, 0, 0];
   for (let y = 16; y < 48; y++) {
-    for (let x = 24; x < 72; x++) {
+    for (let x = 16; x < 48; x++) {
       const i = (y * r.width + x) * 4;
       const a = r.data[i + 3]!;
       const at = stroke(x) ? 0 : 3;
-      for (const [k, back] of [0, 128, 255].entries()) sums[at + k]! += (r.data[i]! * a + back * (255 - a)) / 255 / 768;
+      for (const [k, back] of [0, 128, 255].entries()) sums[at + k]! += (r.data[i]! * a + back * (255 - a)) / 255 / 512;
     }
   }
   return Math.max(...[0, 1, 2].map((k) => Math.abs(sums[k]! - sums[k + 3]!)));
@@ -45,12 +45,13 @@ function legible(r: Raster): number {
 
 test("redact hides what transparency draws, in every format that has it", async () => {
   expect(legible(strokes())).toBeGreaterThan(250);
+  const size = { icoSizes: [64] };
   for (const format of OUT_FORMATS.filter((f) => FORMATS[f].alpha)) {
-    const img = await decode(await encode(strokes(), format), `logo.${FORMATS[format].ext}`);
+    const img = await decode(await encode(strokes(), format, size), `logo.${FORMATS[format].ext}`);
     expect(legible(img), format).toBeGreaterThan(200);
     for (const style of ["fill", "pixelate", "blur"]) {
       const out = await steps.redact!(img, { regions: "25,25,50,50", style, strength: 60, color: "#000000" }, ctx);
-      expect(legible(await decode(await encode(out, format), `logo.${FORMATS[format].ext}`)), `${format}, ${style}`).toBeLessThan(25);
+      expect(legible(await decode(await encode(out, format, size), `logo.${FORMATS[format].ext}`)), `${format}, ${style}`).toBeLessThan(25);
     }
   }
 });
@@ -66,7 +67,7 @@ test("a solid cover is solid, and colours hidden under transparency do not come 
     expect(out.data.every((v) => v === 0), style).toBe(true);
   }
   const covered = await steps.redact!(strokes(), { regions: "25,25,50,50", style: "fill", color: "#12345600" }, ctx);
-  expect([...covered.data.subarray((20 * 96 + 30) * 4, (20 * 96 + 30) * 4 + 4)]).toEqual([0x12, 0x34, 0x56, 255]);
+  expect([...covered.data.subarray((20 * 64 + 30) * 4, (20 * 64 + 30) * 4 + 4)]).toEqual([0x12, 0x34, 0x56, 255]);
 });
 
 test("watermark needs a logo when set to image", async () => {

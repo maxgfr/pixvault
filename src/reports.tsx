@@ -288,7 +288,8 @@ export function Reports({ tool, outcomes, onSelectNames }: { tool: string; outco
       // Every file failed: their rows say why, and nothing here was clean.
       if (!all.length) return null;
       const removed = [...new Set(all.flatMap((r) => r.removed))];
-      const kept = all.some((r) => r.kept.length);
+      const raw = all.some((r) => r.kept.some((k) => k !== "text"));
+      const text = all.some((r) => r.kept.includes("text"));
       return (
         <>
           <p className="ok-line">
@@ -297,7 +298,15 @@ export function Reports({ tool, outcomes, onSelectNames }: { tool: string; outco
               ? t(`Removed: ${removed.map((k) => REMOVED[k]?.[0] ?? k).join(", ")}. Pixels unchanged.`, `Retiré : ${removed.map((k) => REMOVED[k]?.[1] ?? k).join(", ")}. Pixels inchangés.`)
               : t("Nothing to remove: these files were already clean.", "Rien à retirer : ces fichiers étaient déjà propres.")}
           </p>
-          {kept ? (
+          {text ? (
+            <p className="note">
+              {t(
+                "A text comment stays in some files: it does not seem to name a place, but only you can tell. “Everything” removes it.",
+                "Un commentaire reste dans certains fichiers : il ne semble pas nommer de lieu, mais vous seul pouvez le dire. « Tout » le retire.",
+              )}
+            </p>
+          ) : null}
+          {raw ? (
             <p className="note">
               {t(
                 "RAW files keep the camera's name and its maker notes, which can hold a serial number: without them they could no longer be developed. Convert to JPEG to share a photo without them.",
