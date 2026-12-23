@@ -2,7 +2,7 @@
 // that do not decode it themselves (all but Safari).
 
 import { DecodeError } from "./errors.ts";
-import { fromImageData, MAX_PIXELS, type Raster } from "./raster.ts";
+import { fromImageData, pixelLimit, type Raster } from "./raster.ts";
 import { once, wasm } from "./wasm.ts";
 
 interface HeifImage {
@@ -36,7 +36,7 @@ export async function decodeHeif(bytes: Uint8Array): Promise<Raster> {
   try {
     const width = image.get_width();
     const height = image.get_height();
-    if (width * height > MAX_PIXELS) throw new DecodeError(`${width}×${height} is too large to process here`, "too-large");
+    if (width * height > pixelLimit()) throw new DecodeError(`${width}×${height} is too large to process here`, "too-large");
     const target = { data: new Uint8ClampedArray(width * height * 4), width, height };
     await new Promise<void>((resolve, reject) => image.display(target, (r) => (r ? resolve() : reject(new DecodeError("this HEIC file could not be decoded")))));
     return fromImageData(target);

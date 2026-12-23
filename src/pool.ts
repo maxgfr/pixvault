@@ -37,13 +37,16 @@ let nextId = 1;
 /**
  * Workers for a batch: the cores minus two (the page and the system keep one
  * each), at most 6 (measured: beyond that they only fight over memory
- * bandwidth on 48 MB photos), and fewer on devices that report little memory.
+ * bandwidth on 48 MB photos), and fewer on phones and on devices that report
+ * little memory.
  */
 export function concurrency(): number {
   const cores = navigator.hardwareConcurrency || 2;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   const byMemory = memory && memory <= 2 ? 1 : memory && memory <= 4 ? 2 : 6;
-  return Math.max(1, Math.min(6, byMemory, cores - 2));
+  // A phone says nothing (Safari) or little about its memory, and its camera makes 48 MP photos: two at a time.
+  const phone = matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches;
+  return Math.max(1, Math.min(phone ? 2 : 6, byMemory, cores - 2));
 }
 
 // ── Codecs compiled once ────────────────────────────────────────────────

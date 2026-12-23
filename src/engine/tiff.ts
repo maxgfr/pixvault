@@ -1,8 +1,10 @@
-// TIFF in and out (UTIF): the first page, as RGBA.
+// TIFF in and out (UTIF): the largest page, as RGBA, upright and in sRGB.
 
 import * as UTIF from "utif2";
 import { DecodeError } from "./errors.ts";
-import { MAX_PIXELS, type Raster } from "./raster.ts";
+import { applyOrientation } from "./geometry.ts";
+import { toSrgb } from "./icc.ts";
+import { pixelLimit, type Raster } from "./raster.ts";
 
 export function decodeTiff(bytes: Uint8Array): Raster {
   const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -19,10 +21,14 @@ export function decodeTiff(bytes: Uint8Array): Raster {
   if (!page) throw new DecodeError("this TIFF has no image");
   const w = Number((page.t256 as number[])[0]);
   const h = Number((page.t257 as number[])[0]);
-  if (w * h > MAX_PIXELS) throw new DecodeError(`${w}×${h} is too large to process here`, "too-large");
+  if (w * h > pixelLimit()) throw new DecodeError(`${w}×${h} is too large to process here`, "too-large");
   UTIF.decodeImage(buf, page);
   const rgba = UTIF.toRGBA8(page);
-  return { width: page.width as number, height: page.height as number, data: new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength) };
+  const r: Raster = { width: page.width as number, height: page.height as number, data: new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength) };
+  const icc = page.t34675 as number[] | undefined;
+  // Photometric 2 is RGB: the profile of a print (CMYK) file does not describe the pixels UTIF returns.
+  if (icc && (page.t262 as number[] | undefined)?.[0] === 2) toSrgb(r, Uint8Array.from(icc));
+  return applyOrientation(r, Number((page.t274 as number[] | undefined)?.[0] ?? 1));
 }
 
 export function encodeTiff(r: Raster): Uint8Array {

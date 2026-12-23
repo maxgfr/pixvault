@@ -11,8 +11,8 @@ import { slug } from "../compose/draw.ts";
 import { DecodeError } from "../errors.ts";
 import { sniff } from "../formats.ts";
 import { crop as cropTo } from "../geometry.ts";
-import { setMeta } from "../meta/containers.ts";
-import { buildXmp } from "../meta/exif-write.ts";
+import { locateXmp, setMeta } from "../meta/containers.ts";
+import { describeXmp } from "../meta/exif-write.ts";
 import { attentionRect, parseRatio, type Rect } from "../ops/crop.ts";
 import { redactRect, type RedactStyle } from "../ops/redact.ts";
 import type { Raster } from "../raster.ts";
@@ -95,7 +95,9 @@ const describe: RunFn = async (inputs, o, ctx) => {
     if (write === "txt") files.push({ name: input.name.replace(/\.[^.]+$/, "") + ".txt", bytes: new TextEncoder().encode(`${d.caption}\n${d.keywords.length ? `\n${d.keywords.join(", ")}\n` : ""}`), mime: "text/plain" });
     else if (write === "rename") files.push({ name: `${slug(d.caption).slice(0, 60) || "photo"}.${ext}`, bytes: input.bytes, mime: "image/" + (sniff(input.bytes) ?? "jpeg") });
     else if (write === "embed") {
-      const out = setMeta(input.bytes, { xmp: buildXmp({ description: d.caption, keywords: d.keywords }) });
+      const [own] = locateXmp(input.bytes);
+      const xmp = describeXmp(own ? new TextDecoder().decode(input.bytes.subarray(own.at, own.at + own.len)) : "", { description: d.caption, keywords: d.keywords });
+      const out = setMeta(input.bytes, { xmp });
       if (out !== input.bytes) files.push({ name: input.name, bytes: out, mime: "image/" + sniff(out) });
     }
   }

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { decode, encode } from "../codecs.ts";
 import { sniff } from "../formats.ts";
+import { PHONE, photo } from "../meta/fixtures.ts";
+import { readMeta } from "../meta/read.ts";
 import { noisy, sample } from "../test/setup.ts";
 import { runs, type CompressReport, type ConvertReport } from "./optimize.ts";
 import type { Ctx } from "./types.ts";
@@ -87,4 +89,42 @@ test("compressing a HEIC 'as the same format' picks the most compact writable on
   expect(r.note).toBe("source-unwritable");
   const strip = await runTool("compress", [{ name: "IMG_0001.HEIC", bytes }], { mode: "quality", quality: 78, format: "keep", metadata: "strip" }, ctx);
   expect(["webp", "jpeg", "avif"]).toContain((strip.report as { format: string }[])[0]!.format);
+});
+
+test("a photo kept as it is, or put in a PDF, still loses its location", async () => {
+  const text = (b: Uint8Array) => new TextDecoder("latin1").decode(b);
+  const src = await photo("jpeg", { ...PHONE, orientation: 6 });
+  const input = [{ name: "IMG_1.jpg", bytes: src }];
+  for (const o of [{ mode: "quality", quality: 95, format: "keep" }, { mode: "lossless", format: "keep" }, { mode: "size", targetKb: 500, format: "keep" }]) {
+    const r = await runs.compress!(input, o, ctx);
+    expect((r.report as CompressReport[])[0]!.kept).toBe(true);
+    const m = await readMeta(r.files[0]!.bytes);
+    expect(m.gps).toBeUndefined();
+    expect(m.model).toBe("iPhone 15 Pro");
+    const bare = await readMeta((await runs.compress!(input, { ...o, metadata: "strip" }, ctx)).files[0]!.bytes);
+    expect(bare.model).toBeUndefined();
+    // Still upright.
+    expect(bare.orientation).toBe(6);
+    expect((await runs.compress!(input, { ...o, metadata: "keep" }, ctx)).files[0]!.bytes).toEqual(src);
+  }
+  const upright = await photo("jpeg");
+  const pdf = await runs.convert!([{ name: "a.jpg", bytes: upright }], { to: "pdf" }, ctx);
+  expect(text(pdf.files[0]!.bytes)).not.toContain("iPhone");
+  const { runs: compose } = await import("./compose.ts");
+  const album = await compose.pdf!([{ name: "a.jpg", bytes: upright }], {}, ctx);
+  expect(text(album.files[0]!.bytes)).not.toContain("iPhone");
+});
+
+test("compressing an animation keeps it moving; another format says it holds one frame", async () => {
+  const { encodeGif, decodeGifFrames } = await import("../gif.ts");
+  const gif = encodeGif([sample(64, 48), noisy(64, 48), sample(64, 48)].map((raster) => ({ raster, delay: 100 })));
+  const kept = await runs.compress!([{ name: "a.gif", bytes: gif }], { mode: "quality", quality: 50, format: "keep", maxSide: 32 }, ctx);
+  expect(decodeGifFrames(kept.files[0]!.bytes)).toHaveLength(3);
+  expect((kept.report as CompressReport[])[0]!.note).toBe("animated");
+  const still = await runs.compress!([{ name: "a.gif", bytes: gif }], { mode: "quality", quality: 50, format: "webp" }, ctx);
+  expect((still.report as CompressReport[])[0]!.note).toBe("first-frame");
+  const png = await runs.convert!([{ name: "a.gif", bytes: gif }], { to: "png" }, ctx);
+  expect((png.report as ConvertReport[])[0]!.firstFrame).toBe(true);
+  const one = encodeGif([{ raster: sample(64, 48), delay: 0 }]);
+  expect((await runs.convert!([{ name: "b.gif", bytes: one }], { to: "png" }, ctx)).report).toMatchObject([{ firstFrame: undefined }]);
 });

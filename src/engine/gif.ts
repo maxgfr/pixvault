@@ -3,7 +3,7 @@
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
 import { GifReader } from "omggif";
 import { DecodeError } from "./errors.ts";
-import { raster, type Raster } from "./raster.ts";
+import { pixelLimit, raster, type Raster } from "./raster.ts";
 
 export interface Frame {
   raster: Raster;
@@ -11,8 +11,8 @@ export interface Frame {
   delay: number;
 }
 
-/** Every frame of a GIF, composited the way a browser shows them. */
-export function decodeGifFrames(bytes: Uint8Array): Frame[] {
+/** The frames of a GIF (the first `most`), composited the way a browser shows them. */
+export function decodeGifFrames(bytes: Uint8Array, most = Infinity): Frame[] {
   let reader: GifReader;
   try {
     reader = new GifReader(bytes);
@@ -20,9 +20,11 @@ export function decodeGifFrames(bytes: Uint8Array): Frame[] {
     throw new DecodeError("this GIF is damaged");
   }
   const { width, height } = reader;
+  const count = Math.min(reader.numFrames(), most);
+  if (width * height * count > pixelLimit()) throw new DecodeError(`${count} frames of ${width}×${height} are too large to process here`, "too-large");
   const canvas = new Uint8ClampedArray(width * height * 4);
   const frames: Frame[] = [];
-  for (let i = 0; i < reader.numFrames(); i++) {
+  for (let i = 0; i < count; i++) {
     const info = reader.frameInfo(i);
     const before = info.disposal === 3 ? canvas.slice() : null;
     reader.decodeAndBlitFrameRGBA(i, canvas as unknown as number[]);
@@ -35,7 +37,7 @@ export function decodeGifFrames(bytes: Uint8Array): Frame[] {
 }
 
 export function decodeGif(bytes: Uint8Array): Raster {
-  const first = decodeGifFrames(bytes)[0];
+  const first = decodeGifFrames(bytes, 1)[0];
   if (!first) throw new DecodeError("this GIF has no frames");
   return first.raster;
 }

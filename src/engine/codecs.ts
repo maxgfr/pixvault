@@ -25,8 +25,12 @@ import { type Format, FORMATS, type OutFormat, sniff } from "./formats.ts";
 import { decodeGif, encodeGif } from "./gif.ts";
 import { decodeHeif } from "./heif.ts";
 import { decodeIco, encodeIco } from "./ico.ts";
-import { rawPreview } from "./raw.ts";
-import { flatten, fromImageData, MAX_PIXELS, type Raster } from "./raster.ts";
+import { applyOrientation } from "./geometry.ts";
+import { profileOf, toSrgb } from "./icc.ts";
+import { dimensions, locateExif } from "./meta/containers.ts";
+import { tiffOrientation } from "./meta/exif-write.ts";
+import { previewOrientation, rawPreview } from "./raw.ts";
+import { flatten, fromImageData, pixelLimit, type Raster } from "./raster.ts";
 import { decodeTiff, encodeTiff } from "./tiff.ts";
 import { once, wasm, type WasmName } from "./wasm.ts";
 
@@ -51,17 +55,40 @@ const qoiDec = emscripten(qoiDecFactory, "qoi-dec");
 const png = once(async () => initPng(await wasm("png")));
 const oxipng = once(async () => initOxipng(await wasm("oxipng")));
 
+/** Refuse a photo from what its header says, before anything is decoded: decoding is what runs out of memory. */
+function checkSize(bytes: Uint8Array, format: Format) {
+  const d = dimensions(bytes, format);
+  if (d && d.width * d.height > pixelLimit()) throw new DecodeError(`${d.width}×${d.height} is too large to process here`, "too-large");
+}
+
+/**
+ * A canvas of this size, or null when the browser cannot make one. Safari on
+ * iPhone gives a canvas above its size limit without complaint, but draws
+ * nothing in it: the last pixel tells.
+ */
+function canvasOf(width: number, height: number): OffscreenCanvasRenderingContext2D | null {
+  const ctx = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.fillRect(width - 1, height - 1, 1, 1);
+  if (ctx.getImageData(width - 1, height - 1, 1, 1).data[3] !== 255) return null;
+  ctx.clearRect(width - 1, height - 1, 1, 1);
+  return ctx;
+}
+
 /** Decode with the browser (createImageBitmap + OffscreenCanvas), or null where it cannot. */
 async function nativeDecode(bytes: Uint8Array, mime: string): Promise<Raster | null> {
   if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
   try {
     const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }), { imageOrientation: "from-image", premultiplyAlpha: "none", colorSpaceConversion: "default" });
     try {
-      if (bitmap.width * bitmap.height > MAX_PIXELS) throw new DecodeError(`${bitmap.width}×${bitmap.height} is too large to process here`, "too-large");
-      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+      const { width, height } = bitmap;
+      if (width * height > pixelLimit()) throw new DecodeError(`${width}×${height} is too large to process here`, "too-large");
+      const ctx = canvasOf(width, height);
+      if (!ctx) return null;
       ctx.drawImage(bitmap, 0, 0);
-      return fromImageData(ctx.getImageData(0, 0, bitmap.width, bitmap.height));
+      // Two copies of the pixels at a time, not three.
+      bitmap.close();
+      return fromImageData(ctx.getImageData(0, 0, width, height));
     } finally {
       bitmap.close();
     }
@@ -84,23 +111,49 @@ export async function decode(bytes: Uint8Array, name = ""): Promise<Raster> {
 }
 
 export async function decodeAs(bytes: Uint8Array, format: Format): Promise<Raster> {
+  checkSize(bytes, format);
   // The browser reads these natively almost everywhere; HEIC only in Safari, JPEG XL only in Safari.
   if (format !== "raw" && format !== "tiff" && format !== "qoi" && format !== "svg") {
     const native = await nativeDecode(bytes, FORMATS[format].mime);
-    if (native) return native;
+    if (native) return (format === "png" || format === "webp") && translucent(native) ? exact(bytes, format, native) : native;
   }
+  return decodeHere(bytes, format);
+}
+
+/** Some pixels are neither solid nor empty. */
+function translucent(r: Raster): boolean {
+  for (let i = 3; i < r.data.length; i += 4) if (r.data[i] !== 0 && r.data[i] !== 255) return true;
+  return false;
+}
+
+/** A canvas rounds the colours under a partial transparency: "lossless" would not be. The wasm decoder gives them as stored. */
+async function exact(bytes: Uint8Array, format: Format, native: Raster): Promise<Raster> {
+  try {
+    // The browser may have turned it upright: keep its version then.
+    const exif = locateExif(bytes, format);
+    if (exif && (tiffOrientation(bytes.subarray(exif.at, exif.at + exif.len)) ?? 1) !== 1) return native;
+    const r = await decodeHere(bytes, format);
+    return r.width === native.width && r.height === native.height ? r : native;
+  } catch {
+    return native;
+  }
+}
+
+/** Decode without the browser, upright and in sRGB like it does. */
+async function decodeHere(bytes: Uint8Array, format: Format): Promise<Raster> {
+  const srgb = (r: Raster) => toSrgb(r, profileOf(bytes, format));
   switch (format) {
     case "jpeg": {
       const { orientJpeg } = await import("./orient.ts");
-      return orientJpeg(bytes, wasmResult((await jpegDec()).decode(bytes, false), "JPEG"));
+      return orientJpeg(bytes, srgb(wasmResult((await jpegDec()).decode(bytes, false), "JPEG")));
     }
     case "png":
       await png();
-      return wasmResult(pngDecode(bytes), "PNG");
+      return srgb(wasmResult(pngDecode(bytes), "PNG"));
     case "webp":
-      return wasmResult((await webpDec()).decode(bytes), "WebP");
+      return srgb(wasmResult((await webpDec()).decode(bytes), "WebP"));
     case "avif":
-      return wasmResult((await avifDec()).decode(bytes, 8), "AVIF");
+      return srgb(wasmResult((await avifDec()).decode(bytes, 8), "AVIF"));
     case "jxl":
       return wasmResult((await jxlDec()).decode(bytes), "JPEG XL");
     case "qoi":
@@ -114,11 +167,11 @@ export async function decodeAs(bytes: Uint8Array, format: Format): Promise<Raste
     case "tiff":
       return decodeTiff(bytes);
     case "heic":
-      return decodeHeif(bytes);
+      return srgb(await decodeHeif(bytes));
     case "raw": {
       const preview = rawPreview(bytes);
       if (!preview) throw new DecodeError("this RAW file has no embedded full-size preview pixvault can read", "no-preview");
-      return decodeAs(preview, "jpeg");
+      return applyOrientation(await decodeAs(preview, "jpeg"), previewOrientation(bytes, preview));
     }
     case "svg":
       throw new DecodeError("SVG is rasterised by the page before it gets here");
@@ -232,12 +285,11 @@ export async function decodeScaled(bytes: Uint8Array, name: string, maxSide: num
   if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
   const format = sniff(bytes, name);
   if (!format || !NATIVE_SCALED.has(format)) return null;
-  const { dimensions } = await import("./meta/containers.ts");
   const d = dimensions(bytes, format);
   if (!d || !d.width || !d.height) return null;
   const orientation = format === "jpeg" ? (await import("./meta/jpeg.ts")).jpegOrientation(bytes) : 1;
   const [width, height] = orientation >= 5 ? [d.height, d.width] : [d.width, d.height];
-  if (width * height > MAX_PIXELS) throw new DecodeError(`${width}×${height} is too large to process here`, "too-large");
+  if (width * height > pixelLimit()) throw new DecodeError(`${width}×${height} is too large to process here`, "too-large");
   const scale = Math.min(1, maxSide / Math.max(width, height));
   const tw = Math.max(1, Math.round(width * scale));
   const th = Math.max(1, Math.round(height * scale));

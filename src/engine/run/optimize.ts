@@ -1,11 +1,13 @@
 // Compress and convert: the two tools that are mostly about the encoder.
 
 import type { Options } from "../../tools/types.ts";
+import { isAnimated } from "../animated.ts";
 import { decode, encode, encodePngFast } from "../codecs.ts";
 import { DecodeError } from "../errors.ts";
 import { type Format, FORMATS, type OutFormat, rename, sniff } from "../formats.ts";
 import { jpegOrientation } from "../meta/jpeg.ts";
 import { carryMeta, type MetaMode } from "../meta/carry.ts";
+import { strip } from "../meta/containers.ts";
 import { readMeta } from "../meta/read.ts";
 import type { PhotoMeta } from "../meta/types.ts";
 import { keepFormat, writeOutput } from "../output.ts";
@@ -17,7 +19,7 @@ export const steps: Record<string, StepFn> = {};
 
 /** Why a compressed file is what it is, for the interface to explain. */
 export type CompressNote =
-  /** The result was not smaller: the original is returned untouched. */
+  /** The result was not smaller: the original picture is returned as it is. */
   | "kept-original"
   /** Size mode: the original already fits. */
   | "already-fits"
@@ -28,7 +30,11 @@ export type CompressNote =
   /** Lossless mode on a JPEG: it cannot be recompressed without loss, so it is kept. */
   | "lossless-jpeg"
   /** The source format (HEIC, RAW, SVG…) cannot be written here: the smallest of the formats that can was chosen. */
-  | "source-unwritable";
+  | "source-unwritable"
+  /** The file moves, and only a still image can be written: it is kept as it is. */
+  | "animated"
+  /** The file moves and another format was asked for: its first frame only. */
+  | "first-frame";
 
 export interface CompressReport {
   name: string;
@@ -38,7 +44,7 @@ export interface CompressReport {
   quality?: number;
   width: number;
   height: number;
-  /** The output is the input, byte for byte. */
+  /** The picture was not re-encoded (its details may still have been cleaned, as asked). */
   kept: boolean;
   note?: CompressNote;
 }
@@ -51,6 +57,8 @@ export interface ConvertReport {
   to: string;
   width: number;
   height: number;
+  /** The source moves; the output holds its first frame. */
+  firstFrame?: boolean;
 }
 
 const LOSSY = new Set<OutFormat>(["jpeg", "webp", "avif", "jxl"]);
@@ -159,10 +167,17 @@ async function compressOne(input: Input, o: Options): Promise<{ file: Output; re
   const formats = candidatesFor(asked, source, r, lossless, metaMode !== "strip");
   const target = Math.max(1, num(o.targetKb, 300)) * 1024;
 
-  const keep = (note: CompressNote): { file: Output; report: CompressReport } => ({
-    file: { name: input.name, bytes: input.bytes, mime: FORMATS[source].mime },
-    report: { name: input.name, before: input.bytes.length, after: input.bytes.length, format: source, width: r.width, height: r.height, kept: true, note },
-  });
+  // The original picture, without the details the settings ask to leave out: "without location" must hold for it too.
+  const keep = (note: CompressNote): { file: Output; report: CompressReport } => {
+    const bytes = metaMode === "keep" ? input.bytes : strip(input.bytes, metaMode === "strip" ? "all" : "gps", meta.orientation).bytes;
+    return {
+      file: { name: input.name, bytes, mime: FORMATS[source].mime },
+      report: { name: input.name, before: input.bytes.length, after: bytes.length, format: source, width: r.width, height: r.height, kept: true, note },
+    };
+  };
+
+  const animated = isAnimated(input.bytes, source);
+  if (animated && (asked === "keep" || asked === "auto" || asked === source)) return keep("animated");
 
   // A JPEG cannot be made smaller without loss here.
   if (lossless && formats.length === 1 && formats[0] === "jpeg" && source === "jpeg" && !resized) return keep("lossless-jpeg");
@@ -183,7 +198,8 @@ async function compressOne(input: Input, o: Options): Promise<{ file: Output; re
   }
   if (!best) throw new DecodeError("nothing to encode", "bad-options");
   if (asked === "keep" && !WRITABLE.has(source) && !note) note = "source-unwritable";
-  // Never larger: the same format, the same pixels, and no gain → the original, untouched.
+  if (animated) note = "first-frame";
+  // Never larger: the same format, the same pixels, and no gain → the original picture.
   if (!resized && best.format === source && best.bytes.length >= input.bytes.length) return keep("kept-original");
   const bytes = await carryMeta(best.bytes, best.format, input.bytes, source, meta, metaMode);
   return {
@@ -219,11 +235,12 @@ export async function photoPdf(r: Raster, original: { bytes: Uint8Array; format:
 
 /**
  * The image bytes to put in a PDF: the original JPEG when it can go in as
- * is (upright, same size: no recompression), else JPEG for opaque photos and
+ * is (upright, same size: no recompression; without its details, which a PDF
+ * would carry unseen), else JPEG for opaque photos and
  * PNG when there is transparency.
  */
 export async function pdfImage(r: Raster, original: { bytes: Uint8Array; format: Format } | null, quality: number, background: [number, number, number]): Promise<{ bytes: Uint8Array; kind: "jpeg" | "png" }> {
-  if (original?.format === "jpeg" && jpegOrientation(original.bytes) === 1) return { bytes: original.bytes, kind: "jpeg" };
+  if (original?.format === "jpeg" && jpegOrientation(original.bytes) === 1) return { bytes: strip(original.bytes, "all").bytes, kind: "jpeg" };
   if (!opaque(r)) return { bytes: await encodePngFast(r), kind: "png" };
   return { bytes: await encode(r, "jpeg", { quality, background, progressive: false }), kind: "jpeg" };
 }
@@ -247,7 +264,7 @@ async function convertOne(input: Input, o: Options): Promise<{ file: Output; rep
     const meta: PhotoMeta = await readMeta(input.bytes);
     file = await writeOutput(r, { ...o, format: to }, { name: input.name, bytes: input.bytes, format: from, meta }, { lossless: bool(o.lossless) });
   }
-  return { file, report: { name: input.name, before: input.bytes.length, after: file.bytes.length, from, to, width: r.width, height: r.height } };
+  return { file, report: { name: input.name, before: input.bytes.length, after: file.bytes.length, from, to, width: r.width, height: r.height, firstFrame: isAnimated(input.bytes, from) || undefined } };
 }
 
 const convert: RunFn = (inputs, o, ctx) => eachFile(inputs, ctx, (i) => convertOne(i, o));

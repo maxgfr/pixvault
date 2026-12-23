@@ -11,10 +11,22 @@ export interface Raster {
 /** Refuse images whose pixels alone would not fit in memory (a "pixel bomb"). */
 export const MAX_PIXELS = 160_000_000;
 
+/**
+ * The same for the device at hand. A photo needs about 16 bytes a pixel while
+ * it is worked on, and a phone closes the whole page, without a word, when a
+ * tab asks for too much: better to refuse the photo and keep the others. 64
+ * megapixels leaves room for a phone's own 48 and 50 MP photos.
+ */
+export function pixelLimit(device: { deviceMemory?: number; userAgent?: string } = globalThis.navigator ?? {}): number {
+  const memory = device.deviceMemory;
+  if (memory !== undefined) return memory <= 2 ? 40_000_000 : memory <= 4 ? 64_000_000 : MAX_PIXELS;
+  return /iPhone|iPad|iPod/.test(device.userAgent ?? "") ? 64_000_000 : MAX_PIXELS;
+}
+
 export function raster(width: number, height: number, fill?: [number, number, number, number]): Raster {
   width = Math.max(1, Math.round(width));
   height = Math.max(1, Math.round(height));
-  if (width * height > MAX_PIXELS) throw new RangeError(`${width}×${height} is too large to process here`);
+  if (width * height > pixelLimit()) throw new RangeError(`${width}×${height} is too large to process here`);
   const data = new Uint8ClampedArray(width * height * 4);
   if (fill) {
     const [r, g, b, a] = fill;
@@ -50,7 +62,9 @@ export function opaque(r: Raster): boolean {
 
 /** Flatten transparency onto a solid colour (for formats without alpha). */
 export function flatten(r: Raster, bg: [number, number, number] = [255, 255, 255]): Raster {
-  if (r.data.every((v, i) => i % 4 !== 3 || v === 255)) return r;
+  let solid = true;
+  for (let i = 3; i < r.data.length && solid; i += 4) solid = r.data[i] === 255;
+  if (solid) return r;
   const out = clone(r);
   const d = out.data;
   for (let i = 0; i < d.length; i += 4) {

@@ -4,6 +4,10 @@
 // in milliseconds. Found by walking TIFF IFDs (DNG, CR2, NEF, ARW, PEF, ORF,
 // RW2…) and, failing that, by scanning for the largest embedded JPEG (CR3, RAF).
 
+import { dimensions, locateExif } from "./meta/containers.ts";
+import { tiffOrientation } from "./meta/exif-write.ts";
+import { exifTiff } from "./meta/jpeg.ts";
+
 const u16 = (b: Uint8Array, at: number, le: boolean) => (le ? b[at]! | (b[at + 1]! << 8) : (b[at]! << 8) | b[at + 1]!);
 const u32 = (b: Uint8Array, at: number, le: boolean) => (le ? (b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16)) + b[at + 3]! * 0x1000000 : b[at]! * 0x1000000 + ((b[at + 1]! << 16) | (b[at + 2]! << 8) | b[at + 3]!));
 
@@ -85,6 +89,21 @@ function scan(b: Uint8Array): Candidate[] {
     i = e + 1;
   }
   return out;
+}
+
+/**
+ * How to turn the preview upright. Most cameras store it the way the sensor
+ * sits and only say in the RAW file itself that the camera was held on its
+ * side; a preview that says so itself, or that is already upright, is left
+ * alone.
+ */
+export function previewOrientation(b: Uint8Array, preview: Uint8Array): number {
+  const own = exifTiff(preview);
+  if (own && tiffOrientation(own) !== null) return 1;
+  const loc = locateExif(b, "raw");
+  const stated = (loc && tiffOrientation(b.subarray(loc.at))) ?? 1;
+  const size = dimensions(preview, "jpeg");
+  return stated >= 5 && size && size.height > size.width ? 1 : stated;
 }
 
 /** The largest decodable embedded JPEG, or null. */
