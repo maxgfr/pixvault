@@ -183,12 +183,16 @@ async function compressOne(input: Input, o: Options): Promise<{ file: Output; re
   if (lossless && formats.length === 1 && formats[0] === "jpeg" && source === "jpeg" && !resized) return keep("lossless-jpeg");
   if (mode === "size" && !resized && input.bytes.length <= target && formats.length === 1 && formats[0] === source) return keep("already-fits");
 
+  // Saving as JPEG changes the pixels and drops the transparency, and a resized GIF needs more colours than it can hold: not what "lossless" says.
+  const inexact = lossless && formats.find((f) => f === "jpeg" || (f === "gif" && resized));
+  if (inexact) throw new DecodeError(`${FORMATS[inexact].label} cannot hold this without loss: choose PNG, WebP, AVIF or JPEG XL, or aim for a quality`, "not-lossless");
+
   let best: Attempt | null = null;
   let note: CompressNote | undefined;
   for (const f of formats) {
     let a: Attempt;
     let n: CompressNote | undefined;
-    if (lossless) a = f === "jpeg" ? await attempt(r, "jpeg", 98, { effort }) : await attempt(r, f, undefined, { effort, lossless: true });
+    if (lossless) a = await attempt(r, f, undefined, { effort, lossless: true });
     else if (mode === "size") ({ a, note: n } = await fitSizeTarget(r, f, target, effort));
     else a = await attempt(r, f, LOSSY.has(f) ? num(o.quality, 78) : undefined, { effort, colors: f === "png" && colors >= 2 ? colors : undefined });
     if (!best || a.bytes.length < best.bytes.length) {

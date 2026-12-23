@@ -60,6 +60,18 @@ test("lossless mode keeps JPEGs untouched and makes PNG pixel-identical", async 
   expect(back.data).toEqual(img.data);
 });
 
+test("lossless never means a JPEG written again", async () => {
+  const veil = await encode(sample(64, 48, true), "png");
+  await expect(runs.compress!([{ name: "veil.png", bytes: veil }], { mode: "lossless", format: "jpeg" }, ctx)).rejects.toThrow("without loss");
+  const jpg = await encode(sample(), "jpeg");
+  await expect(runs.compress!([{ name: "a.jpg", bytes: jpg }], { mode: "lossless", format: "keep", maxSide: 32 }, ctx)).rejects.toThrow("without loss");
+  const gif = await encode(sample(), "gif");
+  await expect(runs.compress!([{ name: "a.gif", bytes: gif }], { mode: "lossless", format: "keep", maxSide: 32 }, ctx)).rejects.toThrow("without loss");
+  // A JPEG asked to stay one is left as it is.
+  const same = await runs.compress!([{ name: "a.jpg", bytes: jpg }], { mode: "lossless", format: "jpeg" }, ctx);
+  expect((same.report as CompressReport[])[0]!.note).toBe("lossless-jpeg");
+});
+
 test("maxSide shrinks the photo", async () => {
   const png = await encode(noisy(300, 200), "png");
   const r = await runs.compress!([{ name: "x.png", bytes: png }], { mode: "quality", quality: 80, format: "webp", maxSide: 150 }, ctx);

@@ -89,6 +89,7 @@ export function errorText(code: string, message: string): string {
     "still-located": ["the location could not be removed from this file: convert it to JPEG instead", "la position n'a pas pu être retirée de ce fichier : convertissez-le plutôt en JPEG"],
     "encode-failed": ["the encoder failed on this image", "l'encodeur a échoué sur cette image"],
     "bad-options": ["these settings cannot be applied", "ces réglages ne peuvent pas s'appliquer"],
+    "not-lossless": ["this format cannot hold the photo without loss: choose PNG, WebP, AVIF or JPEG XL, or aim for a quality", "ce format ne peut pas garder la photo sans perte : choisissez PNG, WebP, AVIF ou JPEG XL, ou visez une qualité"],
     timeout: ["this took too long and was stopped", "c'était trop long, le traitement a été arrêté"],
     crash: ["the browser ran out of memory on this photo", "le navigateur a manqué de mémoire sur cette photo"],
     cancelled: ["cancelled", "annulé"],
