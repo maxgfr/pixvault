@@ -103,6 +103,16 @@ describe("commands", () => {
     expect((await readdir(out)).sort()).toEqual(["gps-2.jpg", "gps.jpg"]);
   });
 
+  test("--overwrite=false keeps the original", async () => {
+    const dir = join(work, "switch-off");
+    await mkdir(dir);
+    await copyFile(`${fixtures}gps.jpg`, join(dir, "photo.jpg"));
+    expect((await pv(["strip", "--overwrite=false", "photo.jpg", "--quiet"], { cwd: dir })).code).toBe(0);
+    expect((await readdir(dir)).sort()).toEqual(["photo-2.jpg", "photo.jpg"]);
+    expect(await bytes(join(dir, "photo.jpg"))).toEqual(await bytes(`${fixtures}gps.jpg`));
+    expect((await pv(["strip", "--overwrite=maybe", "photo.jpg"], { cwd: dir })).code).toBe(2);
+  });
+
   test("a closed pipe ends the output quietly", async () => {
     const p = Bun.spawn(["sh", "-c", `${bin.map((a) => `'${a}'`).join(" ")} tools | head -1`], { cwd: work, env: { ...process.env, PIXVAULT_CACHE: cache }, stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);

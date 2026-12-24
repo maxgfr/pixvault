@@ -68,6 +68,14 @@ const SWITCHES = new Set(["json", "offline", "quiet", "help", "version", "overwr
 
 const GLOBAL = new Set(["out", "json", "offline", "quiet", "help", "overwrite", "recipe", "step"]);
 
+/** "--overwrite", or "--overwrite=false" to turn it off. */
+function isOn(flags: Map<string, string | true>, name: string): boolean {
+  const v = flags.get(name);
+  if (v === undefined || v === "false" || v === "no" || v === "0") return false;
+  if (v === true || v === "true" || v === "yes" || v === "1") return true;
+  throw new UsageError(`--${name}: expected true or false, got "${v}"`);
+}
+
 /** A catalog field's value from a command-line string. */
 function coerce(f: Field, raw: string | true, toolId: string): Options[string] | Promise<Uint8Array> {
   const fail = (why: string) => new UsageError(`--${kebab(f.name)}: ${why} (pixvault help ${toolId})`);
@@ -252,10 +260,10 @@ async function writeAll(files: Output[], dir: string, overwrite: boolean): Promi
 }
 
 async function run(t: ToolDef | null, steps: RecipeStep[] | null, options: Options, inputs: string[], flags: Map<string, string | true>) {
-  const quiet = flags.has("quiet");
-  const json = flags.has("json");
+  const quiet = isOn(flags, "quiet");
+  const json = isOn(flags, "json");
   const dir = resolve(String(flags.get("out") ?? "."));
-  const overwrite = flags.has("overwrite");
+  const overwrite = isOn(flags, "overwrite");
   const label = t?.id ?? "recipe";
   const files = await collect(inputs);
   const reports: unknown[] = [];
@@ -432,7 +440,7 @@ export async function main(argv: string[]) {
     return out(toolHelp(t));
   }
   if (command === "tools") return out(listTools());
-  await setup({ offline: flags.has("offline"), quiet: flags.has("quiet") || flags.has("json") });
+  await setup({ offline: isOn(flags, "offline"), quiet: isOn(flags, "quiet") || isOn(flags, "json") });
   if (command === "models") return models(rest);
   if (command === "recipe") {
     if (flags.has("help")) return out(USAGE);
