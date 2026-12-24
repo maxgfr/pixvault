@@ -45,3 +45,27 @@ test("a codec the full storage refuses still reaches the page", async () => {
   expect(await (await answer!).text()).toBe("the codec");
   expect(puts).toBe(1);
 });
+
+test("photos shared before the page took the previous ones wait beside them", async () => {
+  const full = globalThis.caches;
+  const stores = new Map<string, Map<string, Response>>();
+  set("caches", {
+    delete: async (name: string) => stores.delete(name),
+    open: async (name: string) => {
+      const store = stores.get(name) ?? stores.set(name, new Map()).get(name)!;
+      return { put: async (key: string, res: Response) => void store.set(key, res) };
+    },
+  });
+  try {
+    for (const name of ["a.jpg", "b.jpg"]) {
+      const body = new FormData();
+      body.append("photos", new File([name], name, { type: "image/jpeg" }));
+      let answer: Promise<Response> | undefined;
+      handlers.fetch!({ request: new Request("https://site.test/share-target", { method: "POST", body }), respondWith: (r: Promise<Response>) => void (answer = r) });
+      expect((await answer!).status).toBe(303);
+    }
+  } finally {
+    set("caches", full);
+  }
+  expect([...stores.get("pixvault-inbox")!.values()].map((r) => r.headers.get("x-name"))).toEqual(["a.jpg", "b.jpg"]);
+});

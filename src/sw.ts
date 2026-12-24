@@ -56,11 +56,12 @@ sw.addEventListener("activate", (event: ExtendableEvent) => {
 /** Another app shared photos to pixvault (the manifest's share_target). They never leave the device. */
 async function receiveShared(req: Request): Promise<Response> {
   const form = await req.formData();
-  await caches.delete(INBOX);
+  // The page empties the inbox: what an earlier share left there is still to be read.
+  const share = crypto.randomUUID();
   const inbox = await caches.open(INBOX);
   const files = form.getAll("photos").filter((f): f is File => f instanceof File);
   await Promise.all(
-    files.map((f, i) => inbox.put(abs(`./share-inbox/${i}`), new Response(f, { headers: { "content-type": f.type, "x-name": encodeURIComponent(f.name) } }))),
+    files.map((f, i) => inbox.put(abs(`./share-inbox/${share}/${i}`), new Response(f, { headers: { "content-type": f.type, "x-name": encodeURIComponent(f.name) } }))),
   );
   return Response.redirect(abs("./#/?shared"), 303);
 }
