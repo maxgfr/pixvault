@@ -153,3 +153,11 @@ test("size mode counts the details it writes back, or says it missed", async () 
   expect(r.files[0]!.bytes.length).toBeLessThanOrEqual(14 * 1024);
   expect((await readMeta(r.files[0]!.bytes)).model).toBe("iPhone 15 Pro");
 });
+
+test("never returns a bigger file: the details count too", async () => {
+  const src = await photo("jpeg");
+  for (let quality = 60; quality <= 90; quality += 2) {
+    const r = await runs.compress!([{ name: "a.jpg", bytes: src }], { mode: "quality", quality, format: "keep" }, ctx);
+    expect(r.files[0]!.bytes.length, `quality ${quality}`).toBeLessThanOrEqual(src.length);
+  }
+});

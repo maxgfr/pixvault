@@ -214,7 +214,7 @@ async function compressOne(input: Input, o: Options): Promise<{ file: Output; re
   if (asked === "keep" && !WRITABLE.has(source) && !note) note = "source-unwritable";
   if (animated) note = "first-frame";
   // Never larger: the same format, the same pixels, and no gain → the original picture.
-  if (!resized && best.format === source && best.bytes.length >= input.bytes.length) return keep("kept-original");
+  if (!resized && best.format === source && bytes.length >= input.bytes.length) return keep("kept-original");
   return {
     file: { name: rename(input.name, FORMATS[best.format].ext), bytes, mime: FORMATS[best.format].mime },
     report: { name: input.name, before: input.bytes.length, after: bytes.length, format: best.format, quality: best.quality, width: best.raster.width, height: best.raster.height, kept: false, note },
