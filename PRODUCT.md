@@ -26,7 +26,7 @@ Static site on GitHub Pages (pixvault.maxgfr.fr), installable PWA that works off
 
 - Front-only: Bun build, React 19, hand-written CSS, codecs in WebAssembly (MozJPEG, OxiPNG, libwebp, libavif, libjxl, libheif), Web Workers pool.
 - No third-party requests: no CDN, no analytics, no web fonts from elsewhere. Large AI models download only after explicit consent; optional "bring your own API key" AI is the only network call the user can enable.
-- Bilingual interface, English and French, following the browser with a manual switch.
+- Bilingual interface, English and French, opening in English, with a manual switch.
 - Batch is the default: every per-photo tool applies to the whole selection; pixel tools chain into recipes.
 - Compression never returns a larger file.
 - RAW is handled through the camera's embedded full-size preview, not demosaicing.

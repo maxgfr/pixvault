@@ -1,4 +1,4 @@
-// English and French, following the browser until the user picks one.
+// English and French: English until the user picks French.
 // Strings live next to the code that shows them, as { en, fr } pairs (the
 // tool catalog uses the same shape), so a translation never drifts from its
 // context.
@@ -16,7 +16,7 @@ function initial(): Lang {
     const saved = localStorage.getItem(KEY);
     if (saved === "en" || saved === "fr") return saved;
   } catch {}
-  return navigator.language?.toLowerCase().startsWith("fr") ? "fr" : "en";
+  return "en";
 }
 
 let lang: Lang = initial();
