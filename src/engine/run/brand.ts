@@ -3,7 +3,7 @@
 import { decode } from "../codecs.ts";
 import { DecodeError } from "../errors.ts";
 import { draw } from "../ops/canvas.ts";
-import { parseRegions, type RedactStyle, redactRect, toPixels } from "../ops/redact.ts";
+import { badRegion, parseRegions, type RedactStyle, redactRect, toPixels } from "../ops/redact.ts";
 import { applyStamp, fillTokens, type Position } from "../ops/stamp.ts";
 import { type FontName, renderText } from "../ops/text.ts";
 import { clone, parseColor, raster, type Raster } from "../raster.ts";
@@ -79,6 +79,9 @@ const captionStep: StepFn = (r, o, ctx) => {
 const STYLES = new Set(["pixelate", "blur", "fill"]);
 
 const redactStep: StepFn = (r, o) => {
+  // An area left visible without a word would be taken for hidden.
+  const bad = badRegion(str(o.regions));
+  if (bad !== undefined) throw new DecodeError(`"${bad.trim()}" is not an area of the photo (expected x,y,width,height in percent, areas separated by ;)`, "bad-options");
   const regions = parseRegions(str(o.regions));
   if (!regions.length) return r;
   const out = clone(r);

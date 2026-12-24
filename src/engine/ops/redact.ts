@@ -5,6 +5,17 @@ import { crop } from "../geometry.ts";
 import { gaussianBlur } from "./blur.ts";
 import type { Rect } from "./crop.ts";
 
+/** What is written in `s` but hides nothing: not four numbers, or outside the photo. The empty rectangles of the editor are fine. */
+export function badRegion(s: string): string | undefined {
+  return s.split(";").find((part) => {
+    if (!part.trim()) return false;
+    const n = part.split(",").map((v) => (v.trim() ? Number(v) : NaN));
+    if (n.length !== 4 || !n.every(Number.isFinite)) return true;
+    const [x, y, w, h] = n as [number, number, number, number];
+    return w > 0 && h > 0 && (x >= 100 || y >= 100 || x + w <= 0 || y + h <= 0);
+  });
+}
+
 /** "x,y,w,h;x,y,w,h" in % of the image → rectangles; malformed entries are skipped. */
 export function parseRegions(s: string | undefined): { x: number; y: number; w: number; h: number }[] {
   return (s ?? "")

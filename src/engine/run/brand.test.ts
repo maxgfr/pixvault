@@ -80,3 +80,11 @@ test.skipIf(!canDrawText())("text watermark and caption draw on the photo", asyn
   const cap = await steps.caption!(img, { text: "{date}", place: "below", size: 5 }, ctx);
   expect(cap.height).toBeGreaterThan(150);
 });
+
+test("redact refuses an area it cannot read or that covers nothing, instead of leaving it visible", async () => {
+  const redact = (regions: string) => Promise.resolve().then(() => steps.redact!(noisy(64, 48), { regions, style: "fill" }, ctx));
+  for (const regions of ["0,0,50,100;50,0,50", "10,10,x,20", "0,0,50,50;10,,20,20", "10%,10%,20%,20%", "1200,300,200,100"]) await expect(redact(regions), regions).rejects.toThrow("area");
+  // A trailing separator, and an empty rectangle of the editor, are no areas.
+  await redact("0,0,50,50;");
+  await redact("0,0,50,50;20,20,0,5");
+});
