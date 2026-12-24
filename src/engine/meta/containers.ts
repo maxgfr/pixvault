@@ -641,6 +641,13 @@ function topBoxes(b: Uint8Array): { type: string; at: number; end: number; data:
   return out;
 }
 
+/** Where a JPEG begins at `from`, past any padding, or -1. Not further: a video has bytes that look like one. */
+function jpegStart(b: Uint8Array, from: number): number {
+  let p = from;
+  while (p < b.length && !b[p]) p++;
+  return b[p] === 0xff && b[p + 1] === 0xd8 && b[p + 2] === 0xff ? p : -1;
+}
+
 /** Remove metadata without re-encoding: the image data is untouched. */
 export function strip(b: Uint8Array, mode: StripMode, orientation = 1): StripResult {
   const format = sniff(b);
@@ -712,6 +719,18 @@ export function strip(b: Uint8Array, mode: StripMode, orientation = 1): StripRes
     for (const at of embeddedTiffs(tail)) note(scrubTiff(tail.subarray(at), mode));
     for (const r of locateXmp(tail)) if (isPersonal(latin1.decode(tail.subarray(r.at, r.at + r.len)), mode)) blankRange(tail, r);
     if (scrubVideo(tail)) removed.add("gps");
+    // Blanked and not cut out: other blocks say where each picture begins.
+    for (let p = jpegStart(tail, 0); p >= 0; ) {
+      const joined = tail.subarray(p);
+      for (const s of allSegments(joined)) {
+        if (kindOf(joined, s) !== "comment") continue;
+        const words = joined.subarray(s.at + 4, s.at + s.len);
+        if (!textIsPersonal("", latin1.decode(words), mode)) continue;
+        words.fill(0x20);
+        removed.add("comment");
+      }
+      p = jpegStart(tail, p + jpegEnd(joined));
+    }
     if (gone.size) {
       out = rebuild(out, (_, s) => !gone.has(s.at));
       removed.add("comment");

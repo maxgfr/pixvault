@@ -374,3 +374,13 @@ test("a description or a user comment that names a place goes with the location"
     expect(text((await run("a.jpg", other, mode)).bytes)).toBe(text(other));
   }
 });
+
+test("jpeg: a comment in the picture joined after the first one goes too", async () => {
+  const first = await encode(sample(64, 48), "jpeg");
+  const second = join(first.subarray(0, 2), comment("Location: Paris"), first.subarray(2));
+  const { bytes: b, report } = await run("a.jpg", join(first, second), "gps");
+  expect(report.removed).toEqual(["comment"]);
+  expect(text(b)).not.toContain("Paris");
+  // The positions other blocks refer to stay true.
+  expect(b.length).toBe(first.length + second.length);
+});
