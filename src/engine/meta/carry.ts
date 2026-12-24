@@ -3,8 +3,8 @@
 // what no longer applies), or a fresh EXIF from the parsed details.
 
 import type { Format, OutFormat } from "../formats.ts";
-import { dimensions, exifDoc, MAX_JPEG_EXIF, setMeta } from "./containers.ts";
-import { applyMeta, drop, emptyDoc, LAYOUT, long, put, serializeTiff, short, TAG, type TiffDoc } from "./exif-write.ts";
+import { dimensions, exifDoc, MAX_JPEG_EXIF, setMeta, wordsArePersonal } from "./containers.ts";
+import { applyMeta, drop, emptyDoc, type Entry, LAYOUT, long, put, serializeTiff, short, TAG, type TiffDoc } from "./exif-write.ts";
 import type { PhotoMeta } from "./types.ts";
 
 export type MetaMode = "keep" | "no-gps" | "strip";
@@ -35,7 +35,13 @@ export function exifFor(source: Uint8Array, sourceFormat: Format, meta: PhotoMet
     put(doc.exif, long(TAG.PixelXDimension, size.width, doc.le));
     put(doc.exif, long(TAG.PixelYDimension, size.height, doc.le));
   }
-  if (mode === "no-gps") doc.gps = [];
+  if (mode === "no-gps") {
+    doc.gps = [];
+    // A description can say it too.
+    const silent = (e: Entry) => !wordsArePersonal(e.tag, e.value, "gps");
+    doc.ifd0 = doc.ifd0.filter(silent);
+    doc.exif = doc.exif.filter(silent);
+  }
   let out = serializeTiff(doc);
   if (out.length > MAX_JPEG_EXIF) {
     doc.exif = drop(doc.exif, TAG.UserComment);

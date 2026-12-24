@@ -364,6 +364,10 @@ const PRIVATE_NAME = /serial|owner/i;
 /** Whether a comment, or a named text, gives away a place (or, in private mode, whose camera it was). */
 const textIsPersonal = (name: string, content: string, mode: StripMode) =>
   PLACE_NAME.test(name) || PLACE_SAID.test(content) || POSITION.test(content) || isPersonal(content, mode) || (mode === "private" && (PRIVATE_NAME.test(name) || PRIVATE_NAME.test(content)));
+/** The EXIF texts a person writes: the description, the comment, and those of Windows (title, comment, keywords, subject). */
+const WORDS = new Set<number>([TAG.ImageDescription, TAG.UserComment, 0x9c9b, 0x9c9c, 0x9c9e, 0x9c9f]);
+/** Whether an EXIF text gives away a place. Some are UTF-16: without its zeros, that reads like the others. */
+export const wordsArePersonal = (tag: number, value: Uint8Array, mode: StripMode) => WORDS.has(tag) && textIsPersonal("", latin1.decode(value).replaceAll("\0", ""), mode);
 /** What programs write by themselves: nothing to read there. */
 const MACHINE_TEXT = /^(?:Software|Creation Time|date:.*|png:.*|XML:com\.adobe\.xmp)$/i;
 
@@ -377,7 +381,7 @@ const IFD0_DETAILS = new Set<number>([TAG.ImageDescription, TAG.Make, TAG.Model,
 const DNG_VERSION = 0xc612;
 
 export interface ScrubResult {
-  /** What was found and blanked: "gps", "serial", "owner", "maker-note", "exif", "thumbnail", "details", "iptc". */
+  /** What was found and blanked: "gps", "serial", "owner", "maker-note", "exif", "thumbnail", "details", "iptc", "text". */
   removed: string[];
   /** What a RAW file cannot be developed without, so it stays: "maker-note", "model". */
   kept: string[];
@@ -428,8 +432,17 @@ export function scrubTiff(tiff: Uint8Array, mode: ScrubMode, standalone = false,
     }
     tiff.fill(0, at, at + 2 + list.length * 12 + 4);
   };
+  const saysPlace = (e: number) => {
+    const range = entryData(e);
+    return mode !== "all" && range !== null && wordsArePersonal(u16(e), tiff.subarray(range[0], range[0] + range[1]), mode);
+  };
   const scrubExif = (at: number, raw: boolean) => {
     if (!at || !valid(at) || !u16(at)) return;
+    for (const e of entries(at)) {
+      if (!saysPlace(e)) continue;
+      removed.add("text");
+      blankValue(e);
+    }
     if (mode === "private") {
       for (const e of entries(at)) {
         const tag = u16(e);
@@ -482,6 +495,9 @@ export function scrubTiff(tiff: Uint8Array, mode: ScrubMode, standalone = false,
         const range = entryData(e);
         const view = range && tiff.subarray(range[0], range[0] + range[1]);
         if (view && (tag === TAG.IPTC ? blankIptcPlaces(view) : blankPhotoshopPlaces(view))) removed.add("iptc");
+      } else if (saysPlace(e)) {
+        removed.add("text");
+        blankValue(e);
       } else if (mode !== "gps" && tag === TAG.CameraSerialNumber) {
         removed.add("serial");
         blankValue(e);

@@ -354,3 +354,23 @@ test("webp: the frames of an animation, unknown chunks and bare XMP hide no plac
   const xmp = chunk("XMP ", enc.encode('<rdf:RDF><rdf:Description exif:GPSLatitude="48,51.5N"/></rdf:RDF>'));
   expect(text((await run("b.webp", riff(head(0x04), image, xmp), "gps")).bytes)).not.toContain("GPSLatitude");
 });
+
+test("a description or a user comment that names a place goes with the location", async () => {
+  const utf16 = (s: string) => join(...[...s].map((c) => [c.charCodeAt(0), 0]));
+  const xpComment = 0x9c9c;
+  const written = async (s: string) => {
+    const doc = parseTiff(buildExif({ ...PHONE, gps: undefined }))!;
+    put(doc.ifd0, ascii(TAG.ImageDescription, s));
+    put(doc.ifd0, bytes(xpComment, [...utf16(s)]));
+    put(doc.exif, bytes(TAG.UserComment, [...join("UNICODE\0", utf16(s))], UNDEFINED));
+    return setMeta(await encode(sample(64, 48), "jpeg"), { exif: serializeTiff(doc) });
+  };
+  for (const mode of ["gps", "private"]) {
+    const { bytes: b, report } = await run("a.jpg", await written("Location: 48.8584, 2.2945"), mode);
+    expect(report.removed).toContain("text");
+    expect(text(b).replaceAll("\0", "")).not.toContain("48.8584");
+    expect((await readMeta(b)).model).toBe("iPhone 15 Pro");
+    const other = await written("The harbour");
+    expect(text((await run("a.jpg", other, mode)).bytes)).toBe(text(other));
+  }
+});

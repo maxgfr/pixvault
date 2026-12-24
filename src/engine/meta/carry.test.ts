@@ -54,3 +54,17 @@ test("a photo that was Adobe RGB is not marked as such once its pixels are sRGB"
   expect(after.interop).toEqual([]);
   expect([...after.exif.find((e) => e.tag === TAG.ColorSpace)!.value]).toEqual(doc.le ? [1, 0] : [0, 1]);
 });
+
+test("a description that names a place does not travel without the location", async () => {
+  const says = (description: string) => photo("jpeg", { ...PHONE, description });
+  const out = await encode(sample(), "jpeg");
+  for (const [description, stays] of [["Location: 48.8584, 2.2945", false], ["The harbour", true]] as const) {
+    const src = await says(description);
+    const meta = await readMeta(src);
+    expect((await readMeta(await carryMeta(out, "jpeg", src, "jpeg", meta, "no-gps"))).description).toBe(stays ? description : undefined);
+    expect((await readMeta(await carryMeta(out, "jpeg", src, "jpeg", meta, "keep"))).description).toBe(description);
+  }
+  // Rebuilt from the details read, without EXIF to reuse.
+  const m = await readMeta(await carryMeta(out, "jpeg", new Uint8Array(16), "tiff", { make: "Nikon", description: "Location: Paris" }, "no-gps"));
+  expect([m.make, m.description]).toEqual(["Nikon", undefined]);
+});
