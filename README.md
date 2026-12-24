@@ -7,10 +7,7 @@
 [![CI](https://github.com/maxgfr/pixvault/actions/workflows/ci.yml/badge.svg)](https://github.com/maxgfr/pixvault/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/maxgfr/pixvault)](https://github.com/maxgfr/pixvault/releases)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/workspace-dark.webp">
-  <img alt="The pixvault workspace: five photos in their mats with accession numbers and GPS badges, and the actions for the selection on the right" src="docs/workspace-light.webp">
-</picture>
+[![Demo: six holiday photos that record where they were taken lose their location, then all go from 27.9 MB to 9.4 MB, with a before and after comparison](docs/demo.webp)](https://pixvault.maxgfr.fr/)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/adjust-dark.webp">
