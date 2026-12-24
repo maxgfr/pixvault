@@ -201,11 +201,20 @@ async function compressOne(input: Input, o: Options): Promise<{ file: Output; re
     }
   }
   if (!best) throw new DecodeError("nothing to encode", "bad-options");
+  let bytes = await carryMeta(best.bytes, best.format, input.bytes, source, meta, metaMode);
+  if (mode === "size" && bytes.length > target) {
+    // The details written back count too: the picture gets the room they leave.
+    const room = target - (bytes.length - best.bytes.length);
+    if (room > 0) {
+      ({ a: best, note } = await fitSizeTarget(r, best.format, room, effort));
+      bytes = await carryMeta(best.bytes, best.format, input.bytes, source, meta, metaMode);
+    }
+    if (bytes.length > target) note = "target-missed";
+  }
   if (asked === "keep" && !WRITABLE.has(source) && !note) note = "source-unwritable";
   if (animated) note = "first-frame";
   // Never larger: the same format, the same pixels, and no gain → the original picture.
   if (!resized && best.format === source && best.bytes.length >= input.bytes.length) return keep("kept-original");
-  const bytes = await carryMeta(best.bytes, best.format, input.bytes, source, meta, metaMode);
   return {
     file: { name: rename(input.name, FORMATS[best.format].ext), bytes, mime: FORMATS[best.format].mime },
     report: { name: input.name, before: input.bytes.length, after: bytes.length, format: best.format, quality: best.quality, width: best.raster.width, height: best.raster.height, kept: false, note },

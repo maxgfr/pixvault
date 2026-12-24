@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { decode, encode } from "../codecs.ts";
 import { sniff } from "../formats.ts";
+import { setMeta } from "../meta/containers.ts";
+import { buildExif } from "../meta/exif-write.ts";
 import { PHONE, photo } from "../meta/fixtures.ts";
 import { readMeta } from "../meta/read.ts";
 import { noisy, sample } from "../test/setup.ts";
@@ -139,4 +141,15 @@ test("compressing an animation keeps it moving; another format says it holds one
   expect((png.report as ConvertReport[])[0]!.firstFrame).toBe(true);
   const one = encodeGif([{ raster: sample(64, 48), delay: 0 }]);
   expect((await runs.convert!([{ name: "b.gif", bytes: one }], { to: "png" }, ctx)).report).toMatchObject([{ firstFrame: undefined }]);
+});
+
+test("size mode counts the details it writes back, or says it missed", async () => {
+  const long = await photo("png", { ...PHONE, description: "sea ".repeat(1500) });
+  const over = await runs.compress!([{ name: "a.png", bytes: long }], { mode: "size", targetKb: 5, format: "keep" }, ctx);
+  expect((over.report as CompressReport[])[0]!.note).toBe("target-missed");
+  // Room for both: the picture gives way.
+  const big = setMeta(await encode(noisy(256, 192), "jpeg", { quality: 95 }), { exif: buildExif({ ...PHONE, description: "sea ".repeat(1500) }) });
+  const r = await runs.compress!([{ name: "b.jpg", bytes: big }], { mode: "size", targetKb: 14, format: "keep" }, ctx);
+  expect(r.files[0]!.bytes.length).toBeLessThanOrEqual(14 * 1024);
+  expect((await readMeta(r.files[0]!.bytes)).model).toBe("iPhone 15 Pro");
 });
