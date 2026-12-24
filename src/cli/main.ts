@@ -243,6 +243,9 @@ function printReport(toolId: string, report: unknown) {
       case "base64":
         out(String(r.dataUri));
         break;
+      case "blur-faces":
+        if (r.note === "no-face") err(`${r.name}: no face found, nothing was blurred`);
+        break;
       case "describe":
         out(`${r.name}: ${r.caption}${(r.keywords as string[]).length ? `\n  keywords: ${(r.keywords as string[]).join(", ")}` : ""}`);
         break;

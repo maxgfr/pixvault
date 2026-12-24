@@ -3,8 +3,8 @@
 // on them here.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CompressNote, CompressReport, ConvertReport } from "./engine/run/optimize.ts";
-import type { Output } from "./engine/run/types.ts";
+import type { CompressNote } from "./engine/run/optimize.ts";
+import type { Output, StepNote } from "./engine/run/types.ts";
 import { canSaveToFolder, canShare, download, downloadZip, saveToFolder, share } from "./files.ts";
 import { bytes, delta, errorText, photos as nPhotos, useLang } from "./i18n.ts";
 import { Icon } from "./icons.tsx";
@@ -16,7 +16,7 @@ import { accession, workspace } from "./workspace.ts";
 
 const DISPLAYABLE = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp", "image/x-icon"]);
 
-const NOTES: Record<CompressNote, [string, string]> = {
+const NOTES: Record<CompressNote | StepNote, [string, string]> = {
   "kept-original": ["Already as small as it gets: original kept", "Déjà au plus léger : original conservé"],
   "already-fits": ["Already under the target size", "Déjà sous le poids visé"],
   downscaled: ["Shrunk to reach the target size", "Réduite pour atteindre le poids visé"],
@@ -24,6 +24,7 @@ const NOTES: Record<CompressNote, [string, string]> = {
   "lossless-jpeg": ["JPEG cannot be recompressed losslessly: original kept", "Un JPEG ne se recompresse pas sans perte : original conservé"],
   animated: ["Animated: kept as it is, a still image would lose the movement", "Animée : gardée telle quelle, une image fixe perdrait le mouvement"],
   "first-frame": ["Animated: only its first frame was saved", "Animée : seule sa première image a été enregistrée"],
+  "no-face": ["No face found: nothing was blurred", "Aucun visage trouvé : rien n'a été flouté"],
   "source-unwritable": ["This format cannot be written in a browser: saved in the most compact one that can", "Ce format ne s'écrit pas dans un navigateur : enregistré dans le plus compact possible"],
 };
 
@@ -62,8 +63,8 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
   const before = outcomes.reduce((n, o) => n + (o.files.length ? o.inputs.reduce((m, p) => m + p.size, 0) : 0), 0);
   const after = files.reduce((n, f) => n + f.bytes.length, 0);
   // By place, not by name: photos from two folders often share theirs.
-  const noteOf = (o: Outcome): CompressNote | undefined => {
-    const [r] = reportsOf<CompressReport & ConvertReport>([o]);
+  const noteOf = (o: Outcome): CompressNote | StepNote | undefined => {
+    const [r] = reportsOf<{ note?: CompressNote | StepNote; firstFrame?: boolean }>([o]);
     return r?.note ?? (r?.firstFrame ? "first-frame" : undefined);
   };
 

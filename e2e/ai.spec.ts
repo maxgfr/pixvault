@@ -46,6 +46,17 @@ test("erase what is painted over", async ({ page }) => {
   await w.assertClean();
 });
 
+test("blur faces: says when there is no face", async ({ page }) => {
+  await page.goto("./");
+  await page.locator('input[type="file"]').first().setInputFiles([fixture("plain.jpg")]);
+  await expect(page.locator(".mat .window img")).toHaveCount(1, { timeout: 30_000 });
+  await page.goto("./#/blur-faces");
+  await page.getByRole("button", { name: /Download .* and continue/ }).click();
+  const results = page.getByRole("region", { name: "Results" });
+  await page.locator(".run-button").click();
+  await expect(results).toContainText("No face found: nothing was blurred", { timeout: 120_000 });
+});
+
 test("the AI page lists the models and loads the provider settings without calling anyone", async ({ page }) => {
   const w = await watch(page);
   await page.goto("./#/ai");

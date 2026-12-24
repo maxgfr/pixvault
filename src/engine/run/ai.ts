@@ -23,9 +23,12 @@ const removeBg: StepFn = async (r, o) => cutOut(r, await matte(r), { fill: str(o
 
 const upscaleStep: StepFn = (r, o, ctx) => upscale(r, str(o.scale, "2") === "4" ? 4 : 2, ctx);
 
-const blurFaces: StepFn = async (r, o) => {
+const blurFaces: StepFn = async (r, o, ctx) => {
   const faces = await detectFaces(r, num(o.confidence, 60) / 100);
-  if (!faces.length) return r;
+  if (!faces.length) {
+    ctx.note?.("no-face");
+    return r;
+  }
   const out: Raster = { width: r.width, height: r.height, data: new Uint8ClampedArray(r.data) };
   const grow = num(o.grow, 25) / 100;
   for (const f of faces) {

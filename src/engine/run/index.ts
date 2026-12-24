@@ -13,7 +13,7 @@ import * as metadata from "./metadata.ts";
 import * as optimize from "./optimize.ts";
 import { runSteps } from "./step.ts";
 import * as transform from "./transform.ts";
-import type { Ctx, Input, RunFn, RunResult, StepFn } from "./types.ts";
+import type { Ctx, Input, Output, RunFn, RunResult, StepFn, StepReport } from "./types.ts";
 
 const modules = [optimize, transform, adjust, brand, metadata, compose, analyze, ai];
 
@@ -25,18 +25,24 @@ export interface RecipeStep {
   options: Options;
 }
 
+/** Runs steps on each photo, and reports what they had to say, if anything. */
+async function eachPhoto(inputs: Input[], ctx: Ctx, run: (input: Input, ctx: Ctx, i: number) => Promise<Output>): Promise<RunResult> {
+  const files: Output[] = [];
+  const report: StepReport[] = [];
+  for (const [i, input] of inputs.entries()) files.push(await run(input, { ...ctx, note: (note) => report.push({ name: input.name, note }) }, i));
+  return report.length ? { files, report } : { files };
+}
+
 /** Run one tool on its inputs (one photo for per-photo tools, all of them otherwise). */
 export async function runTool(id: string, inputs: Input[], options: Options, ctx: Ctx): Promise<RunResult> {
   const run = RUNS[id];
   if (run) return run(inputs, options, ctx);
   const step = STEPS[id];
   if (!step || !toolById.get(id)) throw new DecodeError(`unknown tool ${id}`, "bad-options");
-  const files = [];
-  for (const [i, input] of inputs.entries()) {
+  return eachPhoto(inputs, ctx, (input, c, i) => {
     ctx.progress(i, inputs.length, input.name);
-    files.push(await runSteps(input, [{ fn: step, options }], options, ctx));
-  }
-  return { files };
+    return runSteps(input, [{ fn: step, options }], options, c);
+  });
 }
 
 /** A recipe: several steps in order on each photo, then one output. */
@@ -46,7 +52,5 @@ export async function runRecipe(steps: RecipeStep[], output: Options, inputs: In
     if (!fn) throw new DecodeError(`${s.tool} cannot be part of a recipe`, "bad-options");
     return { fn, options: s.options };
   });
-  const files = [];
-  for (const input of inputs) files.push(await runSteps(input, calls, output, ctx));
-  return { files };
+  return eachPhoto(inputs, ctx, (input, c) => runSteps(input, calls, output, c));
 }

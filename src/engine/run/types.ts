@@ -26,6 +26,16 @@ export interface Ctx {
   progress(done: number, total: number, label?: string): void;
   /** Throws if the user cancelled. */
   check(): void;
+  /** Something the result does not show by itself. */
+  note?(note: StepNote): void;
+}
+
+export type StepNote = "no-face";
+
+/** What a step had to say about a photo. */
+export interface StepReport {
+  name: string;
+  note: StepNote;
 }
 
 /** What a pixel step knows about the photo it works on. */

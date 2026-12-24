@@ -297,6 +297,10 @@ describe("AI on this machine", () => {
   }, 120_000);
   test.if(have("faces"))("blur faces and smart crop", async () => {
     expect(await formatOf((await tool("blur-faces", [], ["crew.jpg"])).files[0]!)).toBe("jpeg");
+    // Said when a photo to anonymise comes out as it went in.
+    const none = join(work, "no-face.png");
+    await Bun.write(none, await encode(sample(320, 240), "png"));
+    expect((await pv(["blur-faces", "--out", join(work, "none"), none])).stderr).toContain("no face found");
     expect(await size((await tool("smart-crop", ["--ratio", "1:1"], ["crew.jpg"])).files[0]!)).toEqual([511, 511]);
   }, 120_000);
   test.if(have("inpaint"))("erase what the mask covers", async () => {
