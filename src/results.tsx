@@ -27,6 +27,9 @@ const NOTES: Record<CompressNote, [string, string]> = {
   "source-unwritable": ["This format cannot be written in a browser: saved in the most compact one that can", "Ce format ne s'écrit pas dans un navigateur : enregistré dans le plus compact possible"],
 };
 
+/** The workspace holds photos: a PDF, a text or a style sheet there could be neither used nor downloaded. */
+const isPhoto = (f?: Output) => Boolean(f?.mime.startsWith("image/"));
+
 interface Row {
   key: string;
   outcome: Outcome;
@@ -86,7 +89,7 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
   useEffect(() => (atRisk ? beforeLeaving(leave) : undefined), [atRisk, lang]);
 
   const keep = (r: Row) => {
-    if (!r.file) return;
+    if (!r.file || !isPhoto(r.file)) return;
     const src = r.outcome.inputs[0];
     const file = new Blob([r.file.bytes as BlobPart], { type: r.file.mime });
     const unsaved = !taken.has(r.key);
@@ -150,9 +153,11 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
               <Icon name="share" /> {t("Share", "Partager")}
             </button>
           ) : null}
-          <button type="button" className="secondary" onClick={() => rows.forEach((r) => !kept.has(r.key) && keep(r))} disabled={kept.size === rows.filter((r) => r.file).length}>
-            <Icon name="layers" /> {perPhoto ? t("Use these versions", "Utiliser ces versions") : t("Add to your photos", "Ajouter à vos photos")}
-          </button>
+          {files.some(isPhoto) ? (
+            <button type="button" className="secondary" onClick={() => rows.forEach((r) => !kept.has(r.key) && keep(r))} disabled={kept.size === files.filter(isPhoto).length}>
+              <Icon name="layers" /> {perPhoto ? t("Use these versions", "Utiliser ces versions") : t("Add to your photos", "Ajouter à vos photos")}
+            </button>
+          ) : null}
           {/* Another try with the same photos takes a click, except where a model may have worked for minutes. */}
           <button type="button" className="link" onClick={() => (!tool.model || !atRisk || leave()) && onBack()}>
             {t("Change the settings", "Modifier les réglages")}
@@ -202,9 +207,11 @@ export function Results({ tool, outcomes, onBack }: { tool: ToolDef; outcomes: O
                   <button type="button" className="secondary small" onClick={() => (download(r.file!), take([r]))}>
                     <Icon name="download" size={16} /> <span className="sr-only-narrow">{t("Download", "Télécharger")}</span>
                   </button>
-                  <button type="button" className="link small" disabled={kept.has(r.key)} onClick={() => keep(r)}>
-                    {kept.has(r.key) ? t("In your photos", "Dans vos photos") : perPhoto ? t("Use this version", "Utiliser cette version") : t("Add to your photos", "Ajouter à vos photos")}
-                  </button>
+                  {isPhoto(r.file) ? (
+                    <button type="button" className="link small" disabled={kept.has(r.key)} onClick={() => keep(r)}>
+                      {kept.has(r.key) ? t("In your photos", "Dans vos photos") : perPhoto ? t("Use this version", "Utiliser cette version") : t("Add to your photos", "Ajouter à vos photos")}
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </li>

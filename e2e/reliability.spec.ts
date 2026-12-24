@@ -77,6 +77,18 @@ test("a changed photo is not lost without a word, until it is downloaded", async
   expect(await asksBeforeLeaving(page)).toBe(false);
 });
 
+test("a PDF is not offered as a photo, and is not lost without a word", async ({ page }) => {
+  await add(page, ["plain.jpg"]);
+  await page.goto("./#/convert");
+  await page.getByLabel("Convert to").selectOption("pdf");
+  await run(page);
+  // Among the photos it could be neither used nor downloaded.
+  await expect(results(page).getByRole("button", { name: "Use this version" })).toHaveCount(0);
+  await expect(results(page).getByRole("button", { name: "Use these versions" })).toHaveCount(0);
+  expect(await asksBeforeLeaving(page)).toBe(true);
+  expect((await download(page)).subarray(0, 5).toString()).toBe("%PDF-");
+});
+
 test("an animation says it will be read as one picture", async ({ page }) => {
   await page.goto("./");
   await page.locator('input[type="file"]').first().setInputFiles({ name: "wave.gif", mimeType: "image/gif", buffer: MOVING });
