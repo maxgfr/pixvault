@@ -113,6 +113,20 @@ describe("commands", () => {
     expect((await pv(["strip", "--overwrite=maybe", "photo.jpg"], { cwd: dir })).code).toBe(2);
   });
 
+  test("--overwrite never replaces another photo of the same run", async () => {
+    const dir = join(work, "same-names");
+    await mkdir(join(dir, "a"), { recursive: true });
+    await copyFile(`${fixtures}crew.jpg`, join(dir, "a", "photo.jpg"));
+    await copyFile(`${fixtures}logo.png`, join(dir, "photo.jpg"));
+    // Into a folder of their own: two results, not one.
+    expect((await pv(["strip", "--overwrite", dir, "-o", join(work, "same-names-out"), "--quiet"])).code).toBe(0);
+    expect((await readdir(join(work, "same-names-out"))).sort()).toEqual(["photo-2.jpg", "photo.jpg"]);
+    // Into the folder they come from: the first must not replace the second, not read yet.
+    expect((await pv(["strip", "--overwrite", dir, "-o", dir, "--quiet"])).code).toBe(0);
+    expect(await formatOf(join(dir, "photo.jpg"))).toBe("png");
+    expect(await formatOf(join(dir, "photo-2.jpg"))).toBe("jpeg");
+  });
+
   test("a closed pipe ends the output quietly", async () => {
     const p = Bun.spawn(["sh", "-c", `${bin.map((a) => `'${a}'`).join(" ")} tools | head -1`], { cwd: work, env: { ...process.env, PIXVAULT_CACHE: cache }, stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);

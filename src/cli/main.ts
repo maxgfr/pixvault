@@ -169,17 +169,17 @@ async function readInput(path: string): Promise<Input> {
   return { name, bytes };
 }
 
-/** Never overwrite: photo.jpg, photo-2.jpg… unless --overwrite. */
-async function freeName(dir: string, name: string, taken: Set<string>, overwrite: boolean): Promise<string> {
+/** One spelling per file: "Photo.jpg" and "photo.jpg" are the same one on macOS and Windows. */
+const sameFile = (path: string) => (process.platform === "linux" ? path : path.toLowerCase());
+
+/** Never overwrite: photo.jpg, photo-2.jpg… unless --overwrite. Never a `taken` one: a result, or a photo to read, of the same run. */
+async function freeName(dir: string, name: string, taken: (path: string) => boolean, overwrite: boolean): Promise<string> {
   const ext = extname(name);
   const stem = name.slice(0, name.length - ext.length);
   for (let n = 1; ; n++) {
     const candidate = join(dir, n === 1 ? name : `${stem}-${n}${ext}`);
-    if (taken.has(candidate)) continue;
-    if (overwrite || !(await Bun.file(candidate).exists())) {
-      taken.add(candidate);
-      return candidate;
-    }
+    if (taken(candidate)) continue;
+    if (overwrite || !(await Bun.file(candidate).exists())) return candidate;
   }
 }
 
@@ -246,14 +246,14 @@ function printReport(toolId: string, report: unknown) {
 
 // ── Running ──────────────────────────────────────────────────────────────
 
-async function writeAll(files: Output[], dir: string, overwrite: boolean): Promise<string[]> {
+async function writeAll(files: Output[], dir: string, overwrite: boolean, taken: (path: string) => boolean, wrote: (path: string) => void): Promise<string[]> {
   await mkdir(dir, { recursive: true });
-  const taken = new Set<string>();
   const paths: string[] = [];
   for (const f of files) {
     const target = await freeName(dirname(join(dir, f.name)), basename(f.name), taken, overwrite);
     await mkdir(dirname(target), { recursive: true });
     await Bun.write(target, f.bytes);
+    wrote(target);
     paths.push(target);
   }
   return paths;
@@ -269,13 +269,19 @@ async function run(t: ToolDef | null, steps: RecipeStep[] | null, options: Optio
   const reports: unknown[] = [];
   const written: { from: string; to: string[]; before: number; after: number }[] = [];
   let failed = 0;
+  // For the whole run: photos of two folders often share their names.
+  const results = new Set<string>();
+  const originals = new Set(files.map(sameFile));
 
   const one = async (paths: string[]) => {
     const ins = await Promise.all(paths.map(readInput));
     const c = ctx(label, quiet || json);
     const r: RunResult = steps ? await runRecipe(steps, options, ins, c) : await runTool(t!.id, ins, options, c);
     if (r.report !== undefined) reports.push(r.report);
-    const to = await writeAll(r.files, dir, overwrite);
+    // --overwrite may replace the photo a result comes from, not one that is still to be read.
+    const own = new Set(paths.map(sameFile));
+    const taken = (p: string) => results.has(sameFile(p)) || (originals.has(sameFile(p)) && !own.has(sameFile(p)));
+    const to = await writeAll(r.files, dir, overwrite, taken, (p) => results.add(sameFile(p)));
     written.push({ from: paths.length === 1 ? paths[0]! : `${paths.length} photos`, to, before: ins.reduce((n, i) => n + i.bytes.length, 0), after: r.files.reduce((n, f) => n + f.bytes.length, 0) });
   };
 
