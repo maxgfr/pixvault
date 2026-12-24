@@ -46,7 +46,7 @@ test("erase what is painted over", async ({ page }) => {
   await w.assertClean();
 });
 
-test("blur faces: says when there is no face", async ({ page }) => {
+test("blur faces: says when there is no face, and asks before a second run loses the result", async ({ page }) => {
   await page.goto("./");
   await page.locator('input[type="file"]').first().setInputFiles([fixture("plain.jpg")]);
   await expect(page.locator(".mat .window img")).toHaveCount(1, { timeout: 30_000 });
@@ -55,6 +55,18 @@ test("blur faces: says when there is no face", async ({ page }) => {
   const results = page.getByRole("region", { name: "Results" });
   await page.locator(".run-button").click();
   await expect(results).toContainText("No face found: nothing was blurred", { timeout: 120_000 });
+
+  const asked: string[] = [];
+  page.once("dialog", (d) => (asked.push(d.message()), void d.dismiss()));
+  await page.locator(".run-button").click();
+  expect(asked).toHaveLength(1);
+  await expect(results).toBeVisible();
+  // Nothing to lose once it is downloaded.
+  await Promise.all([page.waitForEvent("download"), results.getByRole("button", { name: "Download" }).first().click()]);
+  page.on("dialog", (d) => (asked.push(d.message()), void d.dismiss()));
+  await page.locator(".run-button").click();
+  await expect(results.getByRole("button", { name: "Change the settings" })).toBeVisible({ timeout: 120_000 });
+  expect(asked).toHaveLength(1);
 });
 
 test("the AI page lists the models and loads the provider settings without calling anyone", async ({ page }) => {

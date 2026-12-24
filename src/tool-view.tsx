@@ -16,6 +16,7 @@ import { DropMat } from "./home.tsx";
 import { bytes, delta, errorText, photos as nPhotos, useLang } from "./i18n.ts";
 import { Icon } from "./icons.tsx";
 import { JobError, Previewer, prewarm, runBatch } from "./pool.ts";
+import { mayLeave } from "./leaving.ts";
 import { Reports } from "./reports.tsx";
 import { Results } from "./results.tsx";
 import { useRunner } from "./run.ts";
@@ -128,6 +129,8 @@ export function ToolView({ tool }: { tool: ToolDef }) {
 
   /** "Describe" with the user's provider: the page asks it, then the worker writes the results. */
   async function run() {
+    // Another run takes the place of the results, where a model may have worked for minutes.
+    if (tool.model && !mayLeave()) return;
     if (!viaApi) return runner.run({ tool, options }, sel);
     setAsking(true);
     setAskError("");
