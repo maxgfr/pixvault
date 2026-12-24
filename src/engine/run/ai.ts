@@ -9,9 +9,9 @@ import { upscale } from "../ai/upscale.ts";
 import { decode } from "../codecs.ts";
 import { slug } from "../compose/draw.ts";
 import { DecodeError } from "../errors.ts";
-import { sniff } from "../formats.ts";
+import { FORMATS, sniff } from "../formats.ts";
 import { crop as cropTo } from "../geometry.ts";
-import { locateXmp, setMeta } from "../meta/containers.ts";
+import { locateXmp, REWRITABLE, setMeta } from "../meta/containers.ts";
 import { describeXmp } from "../meta/exif-write.ts";
 import { attentionRect, parseRatio, type Rect } from "../ops/crop.ts";
 import { redactRect, type RedactStyle } from "../ops/redact.ts";
@@ -84,6 +84,11 @@ const describe: RunFn = async (inputs, o, ctx) => {
   const write = str(o.write, "report");
   for (const [i, input] of inputs.entries()) {
     ctx.progress(i, inputs.length, input.name);
+    // Said before the model works, not by a file that never comes.
+    const format = write === "embed" ? sniff(input.bytes, input.name) : null;
+    if (write === "embed" && (!format || !REWRITABLE.has(format))) {
+      throw new DecodeError(`captions can be written inside JPEG, PNG and WebP files; convert this ${format ? `${FORMATS[format].label} ` : ""}photo first`, "unsupported");
+    }
     let d = given?.[i];
     if (!d) {
       const full = await decode(input.bytes, input.name);
