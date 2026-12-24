@@ -6,7 +6,7 @@
 //   pixvault recipe --step "resize:size=1600" --step "watermark:text=© Me" photos/
 //   pixvault tools | help <tool> | models [list|download <id>|remove <id>|path] | --version
 
-import { mkdir, readdir, stat } from "node:fs/promises";
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { MODELS, type ModelId, modelBytes, modelFor } from "../ai/catalog.ts";
 import type { InspectReport } from "../engine/meta/read.ts";
@@ -173,13 +173,19 @@ async function readInput(path: string): Promise<Input> {
 const sameFile = (path: string) => (process.platform === "linux" ? path : path.toLowerCase());
 
 /** Never overwrite: photo.jpg, photo-2.jpg… unless --overwrite. Never a `taken` one: a result, or a photo to read, of the same run. */
-async function freeName(dir: string, name: string, taken: (path: string) => boolean, overwrite: boolean): Promise<string> {
+async function writeFree(dir: string, name: string, bytes: Uint8Array, taken: (path: string) => boolean, overwrite: boolean): Promise<string> {
   const ext = extname(name);
   const stem = name.slice(0, name.length - ext.length);
   for (let n = 1; ; n++) {
     const candidate = join(dir, n === 1 ? name : `${stem}-${n}${ext}`);
     if (taken(candidate)) continue;
-    if (overwrite || !(await Bun.file(candidate).exists())) return candidate;
+    try {
+      // "wx" fails on a file that exists, in one go: another run may be writing here too.
+      await writeFile(candidate, bytes, { flag: overwrite ? "w" : "wx" });
+      return candidate;
+    } catch (e) {
+      if (overwrite || (e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
   }
 }
 
@@ -250,9 +256,9 @@ async function writeAll(files: Output[], dir: string, overwrite: boolean, taken:
   await mkdir(dir, { recursive: true });
   const paths: string[] = [];
   for (const f of files) {
-    const target = await freeName(dirname(join(dir, f.name)), basename(f.name), taken, overwrite);
-    await mkdir(dirname(target), { recursive: true });
-    await Bun.write(target, f.bytes);
+    const folder = dirname(join(dir, f.name));
+    await mkdir(folder, { recursive: true });
+    const target = await writeFree(folder, basename(f.name), f.bytes, taken, overwrite);
     wrote(target);
     paths.push(target);
   }

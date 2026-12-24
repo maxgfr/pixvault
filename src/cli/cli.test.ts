@@ -127,6 +127,13 @@ describe("commands", () => {
     expect(await formatOf(join(dir, "photo-2.jpg"))).toBe("jpeg");
   });
 
+  test("runs at the same time into the same folder do not replace each other's files", async () => {
+    const out = join(work, "together");
+    const runs = await Promise.all(Array.from({ length: 4 }, () => pv(["strip", `${fixtures}gps.jpg`, "-o", out, "--quiet"])));
+    expect(runs.map((r) => r.code)).toEqual([0, 0, 0, 0]);
+    expect((await readdir(out)).sort()).toEqual(["gps-2.jpg", "gps-3.jpg", "gps-4.jpg", "gps.jpg"]);
+  });
+
   test("a closed pipe ends the output quietly", async () => {
     const p = Bun.spawn(["sh", "-c", `${bin.map((a) => `'${a}'`).join(" ")} tools | head -1`], { cwd: work, env: { ...process.env, PIXVAULT_CACHE: cache }, stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
